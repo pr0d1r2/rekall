@@ -204,8 +204,13 @@ mod tests {
     /// asserts on what a SUCCESSFUL init reports, and an error's empty
     /// warnings would otherwise satisfy a "no warning" assertion.
     fn init_in(dir: &std::path::Path) -> (String, Vec<String>) {
-        let flags = args(&["-C", &dir.to_string_lossy()]);
-        let result = init_command(&flags, &env());
+        // Through `Env.cwd`, not a `-C` string: a temp dir may hold bytes
+        // that are not UTF-8, and a lossy flag would name another path.
+        let at = Env {
+            cwd: dir.to_path_buf(),
+            ..env()
+        };
+        let result = init_command(&[], &at);
         assert!(result.is_ok(), "init failed: {result:?}");
         result
             .map(|out| (out.text, out.warnings))
