@@ -174,32 +174,53 @@ mod tests {
     }
 
     /// A fresh project holding one rule, so the diagnosis has a corpus.
-    fn project(name: &str) -> PathBuf {
-        let dir = PathBuf::from("target").join("cli-init").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let _ =
-            std::fs::write(dir.join("CLAUDE.md"), "- never commit to `main`\n");
-        dir
+    ///
+    /// Named by process id and a tag under the system temp dir, so no two
+    /// tests (or overlapping runs) share a directory. Removed when the guard
+    /// drops, so each test keeps it alive until it is done with it.
+    struct Project(PathBuf);
+
+    impl Project {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("rekall-cli-init-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                dir.join("CLAUDE.md"),
+                "- never commit to `main`\n",
+            );
+            Self(dir)
+        }
     }
 
-    fn init_in(dir: &std::path::Path) -> Output {
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `init` in `dir`. A failed init is a failed test: every caller
+    /// asserts on what a SUCCESSFUL init reports, and an error's empty
+    /// warnings would otherwise satisfy a "no warning" assertion.
+    fn init_in(dir: &std::path::Path) -> (String, Vec<String>) {
         let flags = args(&["-C", &dir.to_string_lossy()]);
-        init_command(&flags, &env()).unwrap_or_else(|error| Output {
-            text: error,
-            warnings: Vec::new(),
-        })
+        let result = init_command(&flags, &env());
+        assert!(result.is_ok(), "init failed: {result:?}");
+        result
+            .map(|out| (out.text, out.warnings))
+            .unwrap_or_default()
     }
 
     /// The project's own SPEC.md is what `init` reads for the cut, so a
     /// monolith on disk has to reach the report, not just the pure helper.
     #[test]
     fn init_names_the_first_cut_of_a_monolithic_spec_on_disk() {
-        let dir = project("monolith");
+        let project = Project::new("monolith");
         let mut spec = String::from("# SPEC\n## G GOAL\nx\n## V INVARIANTS\n");
         spec.push_str(&"V1: a rule\n".repeat(600));
-        let _ = std::fs::write(dir.join("SPEC.md"), spec);
-        let text = init_in(&dir).text;
+        let _ = std::fs::write(project.0.join("SPEC.md"), spec);
+        let (text, _) = init_in(&project.0);
         assert!(text.contains("cut `V INVARIANTS`"), "text was {text}");
     }
 
@@ -207,17 +228,18 @@ mod tests {
     /// diagnosis still runs. Only a missing one is silent.
     #[test]
     fn an_unreadable_spec_is_warned_and_the_diagnosis_still_runs() {
-        let dir = project("bad-spec");
-        let _ = std::fs::create_dir_all(dir.join("SPEC.md"));
-        let out = init_in(&dir);
-        let named = out.warnings.iter().any(|w| w.contains("SPEC.md"));
-        assert!(named, "warnings were {:?}", out.warnings);
-        assert!(out.text.contains("U rate"), "text was {}", out.text);
+        let project = Project::new("bad-spec");
+        let _ = std::fs::create_dir_all(project.0.join("SPEC.md"));
+        let (text, warnings) = init_in(&project.0);
+        let named = warnings.iter().any(|w| w.contains("SPEC.md"));
+        assert!(named, "warnings were {warnings:?}");
+        assert!(text.contains("U rate"), "text was {text}");
     }
 
     #[test]
     fn a_missing_spec_is_not_a_warning() {
-        let warnings = init_in(&project("no-spec")).warnings;
+        let project = Project::new("no-spec");
+        let (_, warnings) = init_in(&project.0);
         let named = warnings.iter().any(|w| w.contains("SPEC.md"));
         assert!(!named, "warnings were {warnings:?}");
     }
