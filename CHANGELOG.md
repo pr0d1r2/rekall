@@ -30,6 +30,14 @@ through `/spec`.
 
 ## [Unreleased]
 
+### Security
+
+- `serde_json` 1.0.151 → 1.0.157 in `Cargo.lock`, clearing RUSTSEC-2026-0649
+  (deserializing `RawValue` from a `Map` skipped JSON validation) and
+  RUSTSEC-2026-0650 (a crafted `RawValue` input could bypass the nesting limit
+  and overflow the stack). `deny-advisories` was red on `main` because of them,
+  so every pull request inherited a refusal no fix-up round could settle.
+
 ## [1.1.0] — 2026-11-10
 
 **Additive on the 1.0 contract.** The CLI surface, trigger format and ledger
