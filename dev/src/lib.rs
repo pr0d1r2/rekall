@@ -228,12 +228,41 @@ pub fn render_notices(
         direct.len(),
         notices.len()
     );
-    Ok(format!(
-        "{}{}{}",
-        &rendered[..start],
-        sentence,
-        &rendered[end..]
-    ))
+    let rendered =
+        format!("{}{}{}", &rendered[..start], sentence, &rendered[end..]);
+    Ok(direct_versions(&rendered, &notices))
+}
+
+/// Rewrite the Version cell of each hand-written "why" row
+/// (`| [`name`](https://crates.io/crates/name) | version | ... |`) from the
+/// tree, so a lock bump cannot leave that table naming the old version.
+/// Build metadata (`+spec-1.1.0`) is dropped: the prose table names the
+/// release, the generated table below it carries the full string.
+fn direct_versions(document: &str, notices: &[Notice]) -> String {
+    let mut out = document
+        .lines()
+        .map(|line| {
+            notices
+                .iter()
+                .find_map(|notice| {
+                    let cell = format!(
+                        "| [`{0}`](https://crates.io/crates/{0}) | ",
+                        notice.name
+                    );
+                    let rest = line.strip_prefix(&cell)?;
+                    let (_, tail) = rest.split_once(" |")?;
+                    let version =
+                        notice.version.split('+').next().unwrap_or_default();
+                    Some(format!("{cell}{version} |{tail}"))
+                })
+                .unwrap_or_else(|| line.to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if document.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 fn unix_date(seconds: &str) -> String {
@@ -485,6 +514,21 @@ mod tests {
             "**2 direct dependencies**, which pull in 2 crates in total."
         ));
         assert!(rendered.contains("| serde | 1.0.0 | MIT OR Apache-2.0 |"));
+    }
+
+    #[test]
+    fn notices_render_rewrites_stale_version_in_why_table() {
+        let cargo = "[dependencies]\nserde_json = \"1\"\ntoml = \"1\"\n";
+        let tree = "rekall v1.0.0|MIT\nserde_json v1.0.157|MIT\ntoml v0.9.12+spec-1.1.0|MIT\n";
+        let doc = "`rekall` ships **2 direct dependencies**, which pull in 2 crates in total.\n| [`serde_json`](https://crates.io/crates/serde_json) | 1.0.151 | JSON. |\n| [`toml`](https://crates.io/crates/toml) | 0.9.11 | TOML. |\n<!-- BEGIN crates -->\nold\n<!-- END crates -->\n";
+        let rendered = render_notices(cargo, tree, doc).unwrap_or_default();
+        assert!(rendered.contains(
+            "| [`serde_json`](https://crates.io/crates/serde_json) | 1.0.157 | JSON. |\n"
+        ));
+        assert!(rendered.contains(
+            "| [`toml`](https://crates.io/crates/toml) | 0.9.12 | TOML. |\n"
+        ));
+        assert!(!rendered.contains("1.0.151"));
     }
 }
 
