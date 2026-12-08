@@ -251,8 +251,12 @@ fn direct_versions(document: &str, notices: &[Notice]) -> String {
                     );
                     let rest = line.strip_prefix(&cell)?;
                     let (_, tail) = rest.split_once(" |")?;
-                    let version =
-                        notice.version.split('+').next().unwrap_or_default();
+                    let version = notice
+                        .version
+                        .split(", ")
+                        .map(|v| v.split('+').next().unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     Some(format!("{cell}{version} |{tail}"))
                 })
                 .unwrap_or_else(|| line.to_owned())
@@ -529,6 +533,17 @@ mod tests {
             "| [`toml`](https://crates.io/crates/toml) | 0.9.12 | TOML. |\n"
         ));
         assert!(!rendered.contains("1.0.151"));
+    }
+
+    #[test]
+    fn notices_render_keeps_every_release_in_why_table() {
+        let cargo = "[dependencies]\ntoml = \"1\"\n";
+        let tree = "rekall v1.0.0|MIT\ntoml v0.9.12+spec-1.1.0|MIT\ntoml v0.8.23|MIT\n";
+        let doc = "`rekall` ships **1 direct dependencies**, which pull in 1 crates in total.\n| [`toml`](https://crates.io/crates/toml) | 0.9.11 | TOML. |\n<!-- BEGIN crates -->\nold\n<!-- END crates -->\n";
+        let rendered = render_notices(cargo, tree, doc).unwrap_or_default();
+        assert!(rendered.contains(
+            "| [`toml`](https://crates.io/crates/toml) | 0.9.12, 0.8.23 | TOML. |\n"
+        ));
     }
 }
 
