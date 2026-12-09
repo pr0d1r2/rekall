@@ -11,7 +11,7 @@ standard library already does*. These five are the ones that survived it:
 
 | Crate | Version | Why not hand-rolled |
 |---|---|---|
-| [`serde`](https://crates.io/crates/serde) | 1.0.229 | Derive for the config, ledger and plan types. Writing the deserializers by hand would be more code and no better. |
+| [`serde`](https://crates.io/crates/serde) | 1.0.230 | Derive for the config, ledger and plan types. Writing the deserializers by hand would be more code and no better. |
 | [`toml`](https://crates.io/crates/toml) | 0.9.12 | TOML is a real grammar with a specification. Hand-rolling a parser for it is the reuse-before-building failure this project's own rules name, for no gain. |
 | [`serde_json`](https://crates.io/crates/serde_json) | 1.0.157 | Every verb offers `--format json` with the same anatomy as its human form, and `hook` speaks JSON on both ends. That is contract surface, not convenience. |
 | [`globset`](https://crates.io/crates/globset) | 0.4.20 | Corpus roots and trigger `path` keys are globs. Matching them correctly — including the `**` cases — is a solved problem with specified behaviour. |
@@ -39,9 +39,9 @@ Every crate reachable from a normal (non-dev, non-build) dependency edge:
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.11 | MIT OR Apache-2.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
-| serde | 1.0.229 | MIT OR Apache-2.0 |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 |
-| serde_derive | 1.0.229 (proc-macro) | MIT OR Apache-2.0 |
+| serde | 1.0.230 | MIT OR Apache-2.0 |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 |
+| serde_derive | 1.0.230 (proc-macro) | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | serde_spanned | 1.1.1 | MIT OR Apache-2.0 |
 | syn | 3.0.3 | MIT OR Apache-2.0 |
