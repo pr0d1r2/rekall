@@ -423,7 +423,16 @@
 # Moving it down into a node is not available: the dev shell and the gate
 # belong to the root, and a bug lives in its owning node (§C).
 
-SPEC.md   9500
+# SPEC.md 9500 -> 9600, for ONE §B ROW (B30).
+#
+# The file sat at ~9508 against 9500 once the last raise's row settled, so
+# any row went red. B30 records that `cargo deny` failed CI on macOS because
+# serde 1.0.229 was yanked upstream: a lockfile goes red the day a release is
+# pulled, with no code change. MEASURED: ~30 tokens after compaction to one
+# clause. §B compaction is spent (see the 9200 entry); 100 is the same
+# hair-above-reality margin the earlier entries argued for.
+
+SPEC.md   9600
 src       10000
 # README.md RAISED 2026-09-05, 5700 -> 5900. The last entry said the next
 # raise has to argue against the FLEET figure rather than against a stub.
