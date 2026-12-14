@@ -123,6 +123,19 @@ pub struct Ledger {
     pub extracted: Vec<Extracted>,
     #[serde(default)]
     pub candidates: Vec<Candidate>,
+    /// How much of each journal `load` folded into these counts: the
+    /// prefix `save` may compact, and NOTHING after it. Never written --
+    /// it describes this snapshot, not the store.
+    #[serde(skip)]
+    pub folded: Folded,
+}
+
+/// Bytes of each journal already in the counts. A ledger nobody loaded
+/// folded nothing, so saving it compacts nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Folded {
+    fires: usize,
+    enforced: usize,
 }
 
 #[derive(Debug)]
@@ -177,12 +190,18 @@ pub fn path_in(base: &Path) -> PathBuf {
 /// and invite `apply` to redo work that was already done.
 pub fn load(path: &Path) -> Result<Ledger, Error> {
     let mut held = read_toml(path)?;
-    fold(&mut held, &tally(&fires_beside(path)), |row, extra| {
+    let fires = journal(&fires_beside(path));
+    let enforced = journal(&enforced_beside(path));
+    fold(&mut held, &tally(&fires), |row, extra| {
         row.fires = row.fires.saturating_add(extra);
     });
-    fold(&mut held, &tally(&enforced_beside(path)), |row, extra| {
+    fold(&mut held, &tally(&enforced), |row, extra| {
         row.enforced = row.enforced.saturating_add(extra);
     });
+    held.folded = Folded {
+        fires: fires.len(),
+        enforced: enforced.len(),
+    };
     Ok(held)
 }
 
@@ -221,22 +240,25 @@ pub fn record_enforced(path: &Path, id: &str) -> Result<(), Error> {
 /// A line naming an id nothing holds is harmless: `fold` ignores it, so a
 /// revert racing a hook loses a count rather than corrupting a row.
 pub fn record_fire(path: &Path, id: &str) -> Result<(), Error> {
-    use std::io::Write;
     ensure_dir(path)?;
-    let mut file = std::fs::OpenOptions::new()
+    append(path, format!("{id}\n").as_bytes())
+}
+
+/// Append whole lines in ONE `write_all`, never `writeln!`. `write_fmt`
+/// may issue a syscall per fragment -- the id, then the newline -- and only
+/// a SINGLE write is atomic under `O_APPEND`. Split across two, concurrent
+/// hooks interleave mid-line and the ids merge into each other. MEASURED
+/// before this existed: 8 parallel fires tallied as 3.
+fn append(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    use std::io::Write;
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(path)
-        .map_err(|cause| Error::Write {
-            path: path.to_path_buf(),
-            cause,
-        })?;
-    // ONE `write_all`, never `writeln!`. `write_fmt` may issue a syscall
-    // per fragment -- the id, then the newline -- and only a SINGLE write
-    // is atomic under `O_APPEND`. Split across two, concurrent hooks
-    // interleave mid-line and the ids merge into each other. MEASURED
-    // before this line existed: 8 parallel fires tallied as 3.
-    file.write_all(format!("{id}\n").as_bytes())
+        .and_then(|mut file| file.write_all(bytes))
         .map_err(|cause| Error::Write {
             path: path.to_path_buf(),
             cause,
@@ -253,16 +275,21 @@ fn ensure_dir(path: &Path) -> Result<(), Error> {
     })
 }
 
-/// How many times each id appears in the journal. A missing journal is an
-/// empty tally, not an error: nothing has fired yet is the normal state.
-fn tally(path: &Path) -> std::collections::BTreeMap<String, u64> {
+/// The journal's COMPLETE lines. A missing journal is empty, not an error:
+/// nothing has fired yet is the normal state. A tail with no newline yet
+/// is left out, so it is neither counted nor compacted.
+fn journal(path: &Path) -> String {
+    let mut text = std::fs::read_to_string(path).unwrap_or_default();
+    text.truncate(text.rfind('\n').map_or(0, |end| end.saturating_add(1)));
+    text
+}
+
+/// How many times each id appears in the journal text.
+fn tally(text: &str) -> std::collections::BTreeMap<String, u64> {
     let mut out = std::collections::BTreeMap::new();
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return out;
-    };
     for id in text.lines().map(str::trim).filter(|id| !id.is_empty()) {
         *out.entry(id.to_string()).or_insert(0) =
-            out.get(id).copied().unwrap_or(0).saturating_add(1);
+            out.get(id).copied().unwrap_or(0_u64).saturating_add(1);
     }
     out
 }
@@ -279,30 +306,88 @@ fn fold(
 
 /// Write the ledger, creating `.rekall/` if needed.
 ///
-/// This is also the JOURNAL's compaction: the counts being written already
-/// include everything the journal held (`load` folded them in), so the
-/// journal is cleared or the next read would count those fires twice.
+/// This is also the JOURNAL's compaction -- of the prefix `load` folded
+/// into these counts, and no more. `apply` holds its snapshot while it
+/// waits on a human, and a callback appended in that wait is not in the
+/// counts being written, so it stays in the journal.
 ///
-/// A hook appending between the fold and this truncation loses ONE count.
-/// That window is a few milliseconds inside `apply`/`revert`, which are
-/// interactive and rare; the alternative -- read-modify-write on every
-/// tool call -- loses counts continuously and only under load, which is
-/// the failure V34 actually names.
+/// The journal is DETACHED before the ledger is written: one that cannot
+/// be fails the save with the ledger untouched, and a failed write puts
+/// the lines back. The ledger never holds counts the journal still offers.
+///
+/// A hook appending between the rename and the read of the detached file
+/// loses ONE count, as does a crash before the write. Both are rare;
+/// read-modify-write on every tool call loses counts continuously and only
+/// under load, which is the failure V34 actually names.
 pub fn save(path: &Path, ledger: &Ledger) -> Result<(), Error> {
     let text = toml::to_string_pretty(ledger).map_err(Error::Encode)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|cause| Error::Write {
-            path: parent.to_path_buf(),
-            cause,
-        })?;
+    ensure_dir(path)?;
+    let mut aside = Vec::new();
+    let written = detach_both(path, ledger.folded, &mut aside)
+        .and_then(|()| write(path, &text));
+    for one in aside {
+        settle(one, written.is_ok());
     }
+    written
+}
+
+fn write(path: &Path, text: &str) -> Result<(), Error> {
     std::fs::write(path, text).map_err(|cause| Error::Write {
         path: path.to_path_buf(),
         cause,
-    })?;
-    let _ = std::fs::remove_file(fires_beside(path));
-    let _ = std::fs::remove_file(enforced_beside(path));
+    })
+}
+
+fn detach_both(
+    path: &Path,
+    folded: Folded,
+    into: &mut Vec<Detached>,
+) -> Result<(), Error> {
+    into.extend(detach(&fires_beside(path), folded.fires)?);
+    into.extend(detach(&enforced_beside(path), folded.enforced)?);
     Ok(())
+}
+
+/// A journal moved aside for a save, and how much of it was folded.
+struct Detached {
+    journal: PathBuf,
+    held: Vec<u8>,
+    folded: usize,
+}
+
+/// Move the journal aside. Nothing folded is nothing to detach.
+fn detach(journal: &Path, folded: usize) -> Result<Option<Detached>, Error> {
+    if folded == 0 {
+        return Ok(None);
+    }
+    let fail = |cause| Error::Write {
+        path: journal.to_path_buf(),
+        cause,
+    };
+    std::fs::rename(journal, aside_of(journal)).map_err(fail)?;
+    let held = std::fs::read(aside_of(journal)).map_err(fail)?;
+    let journal = journal.to_path_buf();
+    Ok(Some(Detached {
+        journal,
+        held,
+        folded,
+    }))
+}
+
+/// Hand back what the saved ledger does not hold: the lines after the
+/// fold once it was written, every line if it was not.
+fn settle(detached: Detached, written: bool) {
+    let from = if written { detached.folded } else { 0 };
+    let keep = detached.held.get(from..).unwrap_or_default();
+    if append(&detached.journal, keep).is_ok() {
+        let _ = std::fs::remove_file(aside_of(&detached.journal));
+    }
+}
+
+fn aside_of(journal: &Path) -> PathBuf {
+    let mut aside = journal.as_os_str().to_owned();
+    aside.push(".folding");
+    aside.into()
 }
 
 impl Ledger {
@@ -607,6 +692,42 @@ mod tests {
             Some((0, 2)),
             "counted twice or lost"
         );
+    }
+
+    /// A callback landing AFTER the caller loaded -- `apply` waiting on a
+    /// human -- is not in the counts saved, so the save must leave it in
+    /// the journal for the next read.
+    #[test]
+    fn a_callback_after_the_load_survives_the_save() {
+        let path = one_row("enforced-late");
+        let _ = record_enforced(&enforced_beside(&path), "aaa");
+        let held = load(&path).unwrap_or_default();
+        let _ = record_enforced(&enforced_beside(&path), "aaa");
+        assert!(save(&path, &held).is_ok());
+        assert_eq!(enforced(&path), Some(2), "the late one was compacted");
+    }
+
+    fn enforced(path: &Path) -> Option<u64> {
+        load(path)
+            .ok()
+            .and_then(|l| l.extracted.first().map(|r| r.enforced))
+    }
+
+    /// A journal that cannot be compacted fails the save BEFORE the ledger
+    /// is written, so the next read cannot count its lines twice.
+    #[test]
+    fn a_journal_that_cannot_be_compacted_leaves_the_ledger_alone() {
+        let path = one_row("enforced-stuck");
+        let journal = enforced_beside(&path);
+        let _ = record_enforced(&journal, "aaa");
+        let held = load(&path).unwrap_or_default();
+        let mut aside = journal.into_os_string();
+        aside.push(".folding");
+        let _ = std::fs::create_dir_all(PathBuf::from(aside).join("full"));
+        assert!(matches!(save(&path, &held), Err(Error::Write { .. })));
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(!text.contains("enforced"), "the ledger was written: {text}");
+        assert_eq!(enforced(&path), Some(1), "counted twice or lost");
     }
 
     /// A ledger that never saw a callback is byte-identical: the column is

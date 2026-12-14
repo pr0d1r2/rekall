@@ -340,6 +340,7 @@ mod tests {
         ledger::Ledger {
             extracted: rows,
             candidates: Vec::new(),
+            ..ledger::Ledger::default()
         }
     }
 
