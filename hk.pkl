@@ -677,6 +677,41 @@ local fast = new Mapping<String, Step> {
       """
   }
 
+  // WHAT THE .crate SHIPS, recorded in `.crate-files` (see `package` in
+  // the push tier for why the record exists). This half is in the COMMIT
+  // tier because it is cheap -- `cargo package --list` reads the file set
+  // and builds nothing, ~0.1s -- and because in the push tier it was a red
+  // nobody cleared in time. Every commit that ADDS A FILE moves the set,
+  // the pre-commit hook never looked, and the refusal arrived at push with
+  // the commit already made.
+  //
+  // MEASURED: plan:T48 added `src/plan/gates.rs`, committed green, and the
+  // gate refused it at push on a one-line `.crate-files` diff. The fix-up
+  // round added no commits, the work was dropped, and the autonomous loop
+  // braked the whole repository on trips like it.
+  //
+  // Here pre-commit runs `fix` and STAGES the record, so the change lands
+  // in the same commit as the file that caused it -- still in a DIFF a
+  // reviewer reads, which is the whole point, just no longer a late red.
+  //
+  // `glob` is every path: a new doc moves the set as surely as a new `.rs`.
+  // `depends` on clippy only to keep cargo steps off each other's lock.
+  ["crate-files"] {
+    glob = List("**/*")
+    depends = List("clippy")
+    check = """
+      mkdir -p target
+      cargo package --list --allow-dirty 2>/dev/null | sort > target/crate-files.txt || { echo 'hk: `cargo package --list` failed, so what the tarball would ship could not be read at all.' >&2; exit 1; }
+      diff -q .crate-files target/crate-files.txt >/dev/null || { echo 'hk: what the .crate SHIPS changed. The lines below are the difference between the recorded file set and the one this tree would publish. If it is intended, run `hk fix -S crate-files` to record it -- the pre-commit hook does this for you. If it is not, something was added, deleted or excluded by accident.' >&2; diff .crate-files target/crate-files.txt >&2; exit 1; }
+      """
+    // Records rather than judges. The point is never that a change is
+    // wrong -- it is that a change is SEEN, in a diff, by whoever is about
+    // to publish.
+    fix = """
+      cargo package --list --allow-dirty 2>/dev/null | sort > .crate-files || { echo 'hk: `cargo package --list` failed, so there is nothing to record.' >&2; exit 1; }
+      """
+    stage = List(".crate-files")
+  }
 
 }
 
@@ -739,18 +774,10 @@ local all = (fast) {
   ["package"] {
     glob = List("**/*.rs", "Cargo.toml", ".crate-files")
     depends = List("no-default-features")
+    // The file-set RECORD is the commit-tier `crate-files` step, defined
+    // once there (V23). This step only proves the tarball still builds.
     check = """
       cargo package --quiet --allow-dirty --target-dir target/package-verify || { echo 'hk: cargo package failed. It ships a DERIVED file set -- git-tracked minus exclude -- so this is usually a path the tarball needs and does not have, or an exclude in Cargo.toml that took too much.' >&2; exit 1; }
-      mkdir -p target
-      cargo package --list --allow-dirty 2>/dev/null | sort > target/crate-files.txt || { echo 'hk: `cargo package --list` failed, so what the tarball would ship could not be read at all.' >&2; exit 1; }
-      diff -q .crate-files target/crate-files.txt >/dev/null || { echo 'hk: what the .crate SHIPS changed. The lines below are the difference between the recorded file set and the one this tree would publish. If it is intended, run `hk fix -S package` to record it. If it is not, something was added, deleted or excluded by accident.' >&2; diff .crate-files target/crate-files.txt >&2; exit 1; }
-      """
-    // Records rather than judges. The point is never that a change is
-    // wrong -- it is that a change is SEEN, in a diff, by whoever is about
-    // to publish.
-    fix = """
-      mkdir -p target
-      cargo package --list --allow-dirty 2>/dev/null | sort > .crate-files || { echo 'hk: `cargo package --list` failed, so there is nothing to record.' >&2; exit 1; }
       """
   }
 

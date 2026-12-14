@@ -16,7 +16,7 @@
 [![network none](https://img.shields.io/badge/network-none-brightgreen)](docs/SECURITY.md)
 
 [![gate hk](https://img.shields.io/badge/gate-hk-6E4AFF)][hk]
-[![gate steps 33 commit / 39 push](https://img.shields.io/badge/gate_steps-33_commit_%2F_39_push-6E4AFF)][hk]
+[![gate steps 34 commit / 40 push](https://img.shields.io/badge/gate_steps-34_commit_%2F_40_push-6E4AFF)][hk]
 [![coverage floor 99.33%](https://img.shields.io/badge/coverage_floor-%E2%89%A599.33%25-brightgreen)](.coverage)
 [![invariants 74](https://img.shields.io/badge/invariants-74-6E4AFF)](SPEC.md)
 [![bugs logged 35](https://img.shields.io/badge/bugs_logged-35-6E4AFF)](SPEC.md)
@@ -507,7 +507,7 @@ direnv allow      # or: nix develop
 hk check          # the whole gate, the same definition CI runs
 ```
 
-33 steps on commit, 39 on push. [`CONTRIBUTING.md`](docs/CONTRIBUTING.md) is
+34 steps on commit, 40 on push. [`CONTRIBUTING.md`](docs/CONTRIBUTING.md) is
 the loop; [`INTEGRATION.md`](docs/INTEGRATION.md) is how to put `rekall` in
 someone else's gate.
 

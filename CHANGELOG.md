@@ -38,6 +38,14 @@ through `/spec`.
   and overflow the stack). `deny-advisories` was red on `main` because of them,
   so every pull request inherited a refusal no fix-up round could settle.
 
+### Changed
+
+- The `.crate-files` record is checked by a new commit-tier `crate-files` step,
+  and the pre-commit hook records and stages it. It used to be checked only by
+  the push-tier `package` step. A commit that added a file passed the hook and
+  was refused at push, which is how `plan:T48` (adding `src/plan/gates.rs`) was
+  dropped. `package` now only proves the tarball builds.
+
 ## [1.1.0] — 2026-11-10
 
 **Additive on the 1.0 contract.** The CLI surface, trigger format and ledger
