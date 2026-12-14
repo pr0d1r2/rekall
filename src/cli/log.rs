@@ -1,7 +1,7 @@
 use super::apply::now;
 use super::{Env, Format, Output, need, net_reclaim, parse_format};
 use crate::{ledger, log};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 /// `log` reads the ledger. Report-only, and the one verb whose whole job
 /// is to make a rule's uselessness measurable rather than suspected.
 #[derive(Debug, Default)]
@@ -43,9 +43,15 @@ pub fn log_command(flags: &[String], env: &Env) -> Result<Output, String> {
     let args = parse_log(flags)?;
     let base = args.cwd.clone().unwrap_or_else(|| env.cwd.clone());
     let path = ledger::path_in(&base);
+    // BEFORE `load`: a journal a hook creates mid-read must not vouch for
+    // counts that were tallied without it.
+    let journals = Journals {
+        fires: ledger::fires_beside(&path).exists(),
+        enforced: ledger::enforced_beside(&path).exists(),
+    };
     let held = ledger::load(&path).map_err(|e| e.to_string())?;
     let mut report =
-        log::report(&held, log_filter(&args)?, witness(&path, &held));
+        log::report(&held, log_filter(&args)?, witness(&journals, &held));
     let skipped = fill_log_tokens(&mut report);
     let mut out = render_log(&report, args.json)?;
     out.warnings = skipped;
@@ -65,13 +71,23 @@ pub fn log_command(flags: &[String], env: &Env) -> Result<Output, String> {
 /// same measurement with the tail already merged, so either witness alone
 /// means COUNTED and only both absent mean UNMEASURED (V65). The ENFORCED
 /// counter is witnessed the same way by its own journal (V66).
-fn witness(path: &Path, held: &ledger::Ledger) -> log::Witness {
+///
+/// The journals are looked at BEFORE `load` folds them. They only ever
+/// grow, so one present then is in the counts; one that appears after is
+/// not, and reading it later would call a stale zero measured.
+fn witness(journals: &Journals, held: &ledger::Ledger) -> log::Witness {
     log::Witness {
-        delivered: ledger::fires_beside(path).exists()
+        delivered: journals.fires
             || held.extracted.iter().any(|row| row.fires > 0),
-        enforced: ledger::enforced_beside(path).exists()
+        enforced: journals.enforced
             || held.extracted.iter().any(|row| row.enforced > 0),
     }
+}
+
+/// Which journals existed when the counts were read.
+struct Journals {
+    fires: bool,
+    enforced: bool,
 }
 
 /// The tokens RECLAIMED by each extraction, from the verbatim text the
@@ -228,6 +244,24 @@ mod tests {
         assert!(!said.contains("unmeasured"), "the count survived: {said}");
         assert!(!said.contains(&fired), "a fired artifact is not dead");
         assert!(said.contains(&quiet), "and the quiet one is: {said}");
+    }
+
+    /// A hook that lands between the journal check and `load` must not
+    /// turn the zeroes read before it into a measurement: the witness is
+    /// what existed when the counts were read, not what exists now.
+    #[test]
+    fn a_journal_after_the_snapshot_witnesses_nothing() {
+        let dir = check_project("log-late-journal");
+        let (id, _) = extracted(&dir);
+        let path = ledger::path_in(&dir);
+        let held = ledger::load(&path).unwrap_or_default();
+        let _ = ledger::record_enforced(&ledger::enforced_beside(&path), &id);
+        let before = Journals {
+            fires: false,
+            enforced: false,
+        };
+        let seen = witness(&before, &held);
+        assert!(!seen.enforced, "a later journal vouched for stale counts");
     }
 
     #[test]
