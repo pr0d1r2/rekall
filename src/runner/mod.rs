@@ -34,6 +34,14 @@ pub fn limit_from(configured: Option<u64>) -> Duration {
 /// rule is not rounded up to the poll interval.
 const POLL: Duration = Duration::from_millis(5);
 
+/// The mark `run` puts on the child it spawns (V66).
+///
+/// `hook` runs M-rule runners, and that run was DELIVERED, which `fires`
+/// already counts. The runner's callback records NOTHING when it sees this
+/// variable, so one hook-launched run is never counted a second time as
+/// ENFORCED. A hand run and a gate run carry no mark.
+pub const HOOK_MARK: &str = "REKALL_HOOK_RUN";
+
 /// What running a rule produced.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fired {
@@ -83,6 +91,7 @@ impl Fired {
 /// `#!/bin/sh` for itself rather than on everyone's behalf.
 pub fn run(path: &Path, limit: Duration) -> Fired {
     let child = std::process::Command::new(path)
+        .env(HOOK_MARK, "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -300,5 +309,15 @@ mod tests {
             PATIENT,
         );
         assert_eq!(out, Fired::Violated("ok".to_string()));
+    }
+
+    /// V66: `run` marks the child it spawns, so the runner's callback can
+    /// tell a hook-launched run from a gate or a hand.
+    #[test]
+    fn a_hook_launched_runner_carries_the_mark() {
+        let body = format!(
+            "#!/bin/sh\n[ -n \"${{{HOOK_MARK}}}\" ] || {{ echo unmarked >&2; exit 1; }}\n"
+        );
+        assert_eq!(fired("marked", &body, PATIENT), Fired::Clean);
     }
 }

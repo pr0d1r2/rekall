@@ -114,12 +114,49 @@ fn count_fires(path: &Path, loading: &[String]) {
     }
 }
 
+/// The runner's CALLBACK (V66): `rekall hook --enforced <id>`.
+///
+/// A generated runner ends a PASSING check with this one call, so the count
+/// means "the check ran and the rule HELD". It is ADVISORY to the runner's
+/// verdict (`.:V24`): it exits 0 whatever happens, and a write that fails is
+/// NAMED on stderr (`.:V26`) rather than failing a gate that passed.
+///
+/// A run `hook` launched carries `runner::HOOK_MARK` and records NOTHING --
+/// that run was DELIVERED and `fires` already counts it. It reads stdin
+/// never: this is the one `hook` form with no payload.
+pub fn enforced_command(
+    base: &Path,
+    id: &str,
+    marked: bool,
+) -> Result<bool, String> {
+    if marked {
+        return Ok(false);
+    }
+    let path = ledger::path_in(base);
+    ledger::record_enforced(&ledger::enforced_beside(&path), id)
+        .map(|()| true)
+        .map_err(|error| error.to_string())
+}
+
+fn run_enforced(id: &str, env: &Env) -> u8 {
+    let marked = std::env::var_os(runner::HOOK_MARK).is_some();
+    if let Err(why) = enforced_command(&env.cwd, id, marked) {
+        eprintln!("rekall: the enforced count was not recorded: {why}");
+    }
+    0
+}
+
 /// Stdin to stdout, and NEVER a signal in the exit code (section I).
 ///
 /// Exit 0 even when the ledger cannot be read: a harness reads the
 /// document, and a nonzero exit here would read as "the tool broke" on
 /// every single tool call.
 pub(super) fn run_hook(flags: &[String], env: &Env) -> u8 {
+    if let [flag, id] = flags
+        && flag == "--enforced"
+    {
+        return run_enforced(id, env);
+    }
     let agent = match agent_from(flags) {
         Ok(agent) => agent,
         Err(why) => {
@@ -159,6 +196,9 @@ fn agent_from(flags: &[String]) -> Result<hook::Agent, String> {
     match flags {
         [] => Ok(hook::Agent::default()),
         [flag, name] if flag == "--agent" => hook::agent_named(name),
+        [flag] if flag == "--enforced" => {
+            Err("`--enforced` needs an id".to_string())
+        }
         [flag] if flag == "--agent" => {
             Err("`--agent` needs a value".to_string())
         }
@@ -340,6 +380,10 @@ mod tests {
     #[test]
     fn a_fired_skill_leaves_the_dead_list() {
         let dir = recall_project("dead", "path = [\"**/*.rs\"]", "");
+        // V66: an enforced journal naming nothing here still WITNESSES the
+        // counter, so the answer below is measured rather than withheld.
+        let path = ledger::path_in(&dir);
+        let _ = ledger::record_enforced(&ledger::enforced_beside(&path), "-");
         assert!(!dead_text(&dir).is_empty(), "should start dead");
         let _ = hook_in(&dir, "a.rs");
         assert_eq!(dead_text(&dir), "", "still dead after firing");
@@ -696,5 +740,40 @@ mod tests {
         assert!(context.contains("never commit"), "{context}");
         assert!(!context.contains("Fires when"), "{context}");
         assert!(!context.contains("rekall:payload"), "{context}");
+    }
+
+    /// V66: the callback appends to the ENFORCED journal, and only that.
+    #[test]
+    fn the_callback_counts_into_the_enforced_journal_alone() {
+        let dir = check_project("hook-enforced");
+        assert_eq!(enforced_command(&dir, "abc1234", false), Ok(true));
+        let path = ledger::path_in(&dir);
+        assert!(ledger::enforced_beside(&path).exists());
+        assert!(!ledger::fires_beside(&path).exists());
+    }
+
+    /// V66: a hook-launched run is DELIVERED already, so the mark makes the
+    /// callback record nothing.
+    #[test]
+    fn a_marked_run_records_nothing() {
+        let dir = check_project("hook-enforced-marked");
+        assert_eq!(enforced_command(&dir, "abc1234", true), Ok(false));
+        let path = ledger::path_in(&dir);
+        assert!(!ledger::enforced_beside(&path).exists());
+    }
+
+    /// The callback is advisory to a verdict, so a write that fails is an
+    /// error to NAME, never a panic or a changed exit.
+    #[test]
+    fn a_callback_that_cannot_write_says_so() {
+        let dir = check_project("hook-enforced-blocked");
+        let _ = std::fs::write(dir.join(ledger::DIR), "in the way");
+        let said = enforced_command(&dir, "abc1234", false).err();
+        assert!(said.is_some_and(|why| why.contains("cannot write")));
+    }
+
+    #[test]
+    fn enforced_needs_an_id() {
+        assert!(agent_from(&["--enforced".to_string()]).is_err());
     }
 }

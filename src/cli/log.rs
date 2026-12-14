@@ -45,7 +45,7 @@ pub fn log_command(flags: &[String], env: &Env) -> Result<Output, String> {
     let path = ledger::path_in(&base);
     let held = ledger::load(&path).map_err(|e| e.to_string())?;
     let mut report =
-        log::report(&held, log_filter(&args)?, instrumented(&path, &held));
+        log::report(&held, log_filter(&args)?, witness(&path, &held));
     let skipped = fill_log_tokens(&mut report);
     let mut out = render_log(&report, args.json)?;
     out.warnings = skipped;
@@ -63,10 +63,15 @@ pub fn log_command(flags: &[String], env: &Env) -> Result<Output, String> {
 /// `revert`, `issue` or `catch` the journal is gone while the counts it
 /// carried are sitting in the ledger. A folded row with `fires > 0` is the
 /// same measurement with the tail already merged, so either witness alone
-/// means COUNTED and only both absent mean UNMEASURED (V65).
-fn instrumented(path: &Path, held: &ledger::Ledger) -> bool {
-    ledger::fires_beside(path).exists()
-        || held.extracted.iter().any(|row| row.fires > 0)
+/// means COUNTED and only both absent mean UNMEASURED (V65). The ENFORCED
+/// counter is witnessed the same way by its own journal (V66).
+fn witness(path: &Path, held: &ledger::Ledger) -> log::Witness {
+    log::Witness {
+        delivered: ledger::fires_beside(path).exists()
+            || held.extracted.iter().any(|row| row.fires > 0),
+        enforced: ledger::enforced_beside(path).exists()
+            || held.extracted.iter().any(|row| row.enforced > 0),
+    }
 }
 
 /// The tokens RECLAIMED by each extraction, from the verbatim text the
@@ -192,6 +197,9 @@ mod tests {
     fn record_a_firing(dir: &Path, id: &str) {
         let path = ledger::path_in(dir);
         let _ = ledger::record_fire(&ledger::fires_beside(&path), id);
+        // V66: `--dead` needs BOTH counters witnessed, and the fired row is
+        // also enforced (a gate ran it and it held).
+        let _ = ledger::record_enforced(&ledger::enforced_beside(&path), id);
     }
 
     /// What every mutating verb does after a fire: load, fold, save,

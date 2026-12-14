@@ -200,6 +200,7 @@ mod tests {
             artifact: ".rekall/skills/no-main/SKILL.md".to_string(),
             fires: 0,
             at: 0,
+            enforced: 0,
             issued_to: issued.to_string(),
         }
     }
