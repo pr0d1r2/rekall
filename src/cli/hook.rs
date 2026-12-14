@@ -132,10 +132,32 @@ pub fn enforced_command(
     if marked {
         return Ok(false);
     }
-    let path = ledger::path_in(base);
+    let path = ledger::path_in(&owning_base(base));
     ledger::record_enforced(&ledger::enforced_beside(&path), id)
         .map(|()| true)
         .map_err(|error| error.to_string())
+}
+
+/// The directory whose ledger the callback counts into.
+///
+/// A runner is run by hand from wherever a person stands, and its check may
+/// `cd`. Counting into the working directory would then start a journal
+/// under a subdirectory that holds no ledger, and the count would never
+/// reach the extraction it belongs to. So walk UP to the nearest ledger,
+/// stopping where the project ends (`rekall.toml` or `.git`, as
+/// `config::find_project` does); finding none, the working directory it is.
+fn owning_base(base: &Path) -> std::path::PathBuf {
+    for dir in base.ancestors() {
+        if ledger::path_in(dir).is_file() {
+            return dir.to_path_buf();
+        }
+        if dir.join(crate::config::FILE_NAME).exists()
+            || dir.join(".git").exists()
+        {
+            break;
+        }
+    }
+    base.to_path_buf()
 }
 
 fn run_enforced(id: &str, env: &Env) -> u8 {
@@ -750,6 +772,21 @@ mod tests {
         let path = ledger::path_in(&dir);
         assert!(ledger::enforced_beside(&path).exists());
         assert!(!ledger::fires_beside(&path).exists());
+    }
+
+    /// V66: a runner run by hand from a SUBDIRECTORY counts into the
+    /// ledger that owns it, not a new journal where it stood.
+    #[test]
+    fn a_callback_from_a_subdirectory_counts_into_the_owning_ledger() {
+        let dir = check_project("hook-enforced-nested");
+        let path = ledger::path_in(&dir);
+        let _ = std::fs::create_dir_all(dir.join(ledger::DIR));
+        let _ = std::fs::write(&path, "");
+        let nested = dir.join("src").join("deep");
+        let _ = std::fs::create_dir_all(&nested);
+        assert_eq!(enforced_command(&nested, "abc1234", false), Ok(true));
+        assert!(ledger::enforced_beside(&path).exists());
+        assert!(!nested.join(ledger::DIR).exists());
     }
 
     /// V66: a hook-launched run is DELIVERED already, so the mark makes the
