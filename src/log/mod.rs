@@ -28,6 +28,9 @@ pub struct Entry {
     pub label: String,
     pub artifact: String,
     pub fires: u64,
+    /// Runs of the runner that HELD outside `rekall` (V66). A hand run
+    /// counts: ENFORCED means "ran & held", not "a gate ran it".
+    pub enforced: u64,
     /// Tokens RECLAIMED, NET of the pointer left behind (V39).
     ///
     /// SIGNED, because it can be negative: an extraction leaves a pointer
@@ -43,6 +46,24 @@ pub struct Entry {
     pub at: u64,
 }
 
+/// Which counters have ever been WRITTEN (V65, V66).
+///
+/// One witness per journal: `fires` is DELIVERED and `enforced` is ENFORCED,
+/// and a counter nobody wrote cannot say a row never moved on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Witness {
+    pub delivered: bool,
+    pub enforced: bool,
+}
+
+impl Witness {
+    /// Both counters have been written, so a zero is a MEASURED zero.
+    pub const BOTH: Self = Self {
+        delivered: true,
+        enforced: true,
+    };
+}
+
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
     pub entries: Vec<Entry>,
@@ -52,6 +73,9 @@ pub struct Report {
     /// zeroes, because those two states look identical and mean opposite
     /// things: nothing has fired, versus nothing has been counting.
     pub instrumented: bool,
+    /// Whether the ENFORCED counter has ever been WRITTEN (V66), witnessed
+    /// by its own journal and not by the fire counter.
+    pub enforced_instrumented: bool,
     /// How many rows `--dead` DECLINED to judge for want of a counter.
     ///
     /// It separates "nothing is dead" from "nothing was measured", which
@@ -87,22 +111,19 @@ pub struct Filter {
 pub fn report(
     held: &ledger::Ledger,
     filter: Filter,
-    instrumented: bool,
+    witness: Witness,
 ) -> Report {
     Report {
-        entries: entries(held, filter, instrumented),
-        instrumented,
-        withheld: withheld(held, filter, instrumented),
+        entries: entries(held, filter, witness),
+        instrumented: witness.delivered,
+        enforced_instrumented: witness.enforced,
+        withheld: withheld(held, filter, witness),
         dead: filter.dead,
     }
 }
 
-fn withheld(
-    held: &ledger::Ledger,
-    filter: Filter,
-    instrumented: bool,
-) -> usize {
-    if filter.dead && !instrumented {
+fn withheld(held: &ledger::Ledger, filter: Filter, witness: Witness) -> usize {
+    if filter.dead && witness != Witness::BOTH {
         return held.extracted.len();
     }
     0
@@ -110,17 +131,18 @@ fn withheld(
 
 /// The rows to show.
 ///
-/// `--dead` over an UNINSTRUMENTED ledger names NOTHING (V55). Every row
-/// reads `fires = 0` there, so the filter would return the whole ledger
-/// and call it droppable -- and the caller would be told to delete rules
-/// their gate runs on every commit. Silence plus the line that says why is
-/// the only honest answer to a question nothing measured.
+/// `--dead` over a ledger either counter has NOT been written for names
+/// NOTHING (V55, V66). Every row reads zero there, so the filter would
+/// return the whole ledger and call it droppable -- and the caller would be
+/// told to delete rules their gate runs on every commit. Silence plus the
+/// line that says why is the only honest answer to a question nothing
+/// measured.
 fn entries(
     held: &ledger::Ledger,
     filter: Filter,
-    instrumented: bool,
+    witness: Witness,
 ) -> Vec<Entry> {
-    if filter.dead && !instrumented {
+    if filter.dead && witness != Witness::BOTH {
         return Vec::new();
     }
     held.extracted
@@ -130,8 +152,10 @@ fn entries(
         .collect()
 }
 
+/// A row enforced-but-never-delivered is ALIVE (V66): `--dead` is zero
+/// DELIVERED and zero ENFORCED.
 fn keep(row: &ledger::Extracted, filter: Filter) -> bool {
-    if filter.dead && row.fires != 0 {
+    if filter.dead && (row.fires != 0 || row.enforced != 0) {
         return false;
     }
     filter.since.is_none_or(|floor| row.at >= floor)
@@ -145,6 +169,7 @@ fn entry(row: &ledger::Extracted) -> Entry {
         label: row.label.clone(),
         artifact: row.artifact.clone(),
         fires: row.fires,
+        enforced: row.enforced,
         reclaimed: None,
         at: row.at,
     }
@@ -215,9 +240,21 @@ DELIVERED-TO-AN-AGENT, not enforced.\n";
 /// counter. Naming the scope is the difference between a measurement and
 /// an invitation to delete something load-bearing.
 pub const DELIVERY_SCOPE: &str = "\
-scope       `--dead` means never DELIVERED TO AN AGENT by `rekall hook`. A rule \
-your gate runs by path is ENFORCED without touching this counter, so check your \
-gate before deleting anything below.\n";
+scope       `--dead` means never DELIVERED TO AN AGENT by `rekall hook` and never \
+ENFORCED -- a runner's own callback reporting that the check ran and the rule \
+held. ENFORCED counts a run by hand too: it is not proof that a gate runs the \
+rule, so check your gate before deleting anything below.\n";
+
+/// The other half of the unmeasured answer (V66).
+///
+/// A ledger can have DELIVERED counts and no ENFORCED journal at all: every
+/// rule the gate runs would read zero, and `--dead` would call them
+/// droppable. Same refusal, naming what writes the second counter.
+pub const UNMEASURED_ENFORCED: &str = "\
+unmeasured  the enforced counter has never been written -- there is no `.rekall/enforced` \
+here, so nothing has been MEASURED as never enforced and no row is named. \
+A rule's runner writes it when its check passes (`rekall hook --enforced <id>`, \
+the last lines of a generated runner); implement a runner, run it, and ask again.\n";
 
 /// Is there anything for the note to be ABOUT?
 ///
@@ -235,6 +272,9 @@ fn says_unmeasured(report: &Report) -> bool {
 fn preamble(report: &Report) -> &'static str {
     if !report.instrumented && says_unmeasured(report) {
         return UNMEASURED;
+    }
+    if report.dead && !report.enforced_instrumented && report.withheld > 0 {
+        return UNMEASURED_ENFORCED;
     }
     if report.dead && !report.entries.is_empty() {
         return DELIVERY_SCOPE;
@@ -260,14 +300,25 @@ fn render_row(entry: &Entry) -> String {
         .reclaimed
         .map_or_else(|| "-".to_string(), |count| format!("{count:+}"));
     format!(
-        "{}  {}  {}  fires={}  net={}  {}",
-        entry.id, entry.src, entry.label, entry.fires, net, entry.artifact
+        "{}  {}  {}  fires={}  enforced={}  net={}  {}",
+        entry.id,
+        entry.src,
+        entry.label,
+        entry.fires,
+        entry.enforced,
+        net,
+        entry.artifact
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UNDELIVERED: Witness = Witness {
+        delivered: false,
+        enforced: true,
+    };
 
     fn row(id: &str, fires: u64, at: u64) -> ledger::Extracted {
         ledger::Extracted {
@@ -280,6 +331,7 @@ mod tests {
             artifact: ".rekall/rules/no-main.sh".to_string(),
             fires,
             at,
+            enforced: 0,
             issued_to: String::new(),
         }
     }
@@ -301,8 +353,11 @@ mod tests {
     /// same defect as unreachable code anywhere else.
     #[test]
     fn every_extraction_is_listed_with_its_span_and_fire_count() {
-        let out =
-            report(&held(vec![row("aaa", 3, 100)]), Filter::default(), true);
+        let out = report(
+            &held(vec![row("aaa", 3, 100)]),
+            Filter::default(),
+            Witness::BOTH,
+        );
         let first = out.entries.first();
         assert_eq!(
             first.map(|e| e.src.clone()),
@@ -328,7 +383,7 @@ mod tests {
             dead: true,
             ..Filter::default()
         };
-        let said = render_human(&report(&ledger, filter, true));
+        let said = render_human(&report(&ledger, filter, Witness::BOTH));
         assert!(said.starts_with("scope"), "{said}");
         assert!(said.contains("ENFORCED"), "{said}");
     }
@@ -342,7 +397,7 @@ mod tests {
             dead: true,
             ..Filter::default()
         };
-        let said = render_human(&report(&ledger, filter, false));
+        let said = render_human(&report(&ledger, filter, UNDELIVERED));
         assert!(said.contains("unmeasured"), "{said}");
         assert!(!said.contains("scope  "), "{said}");
     }
@@ -352,7 +407,8 @@ mod tests {
     #[test]
     fn the_plain_log_carries_no_scope_line() {
         let ledger = held(vec![row("aaa", 1, 100)]);
-        let said = render_human(&report(&ledger, Filter::default(), true));
+        let said =
+            render_human(&report(&ledger, Filter::default(), Witness::BOTH));
         assert!(!said.starts_with("scope"), "{said}");
     }
 
@@ -367,7 +423,7 @@ mod tests {
             dead: true,
             ..Filter::default()
         };
-        assert!(report(&ledger, filter, false).entries.is_empty());
+        assert!(report(&ledger, filter, UNDELIVERED).entries.is_empty());
     }
 
     /// And it SAYS why, rather than printing nothing at all. Silence over
@@ -376,7 +432,8 @@ mod tests {
     #[test]
     fn an_uninstrumented_report_says_it_was_not_measured() {
         let ledger = held(vec![row("aaa", 0, 100)]);
-        let said = render_human(&report(&ledger, Filter::default(), false));
+        let said =
+            render_human(&report(&ledger, Filter::default(), UNDELIVERED));
         assert!(said.starts_with("unmeasured"), "{said}");
         assert!(said.contains("rekall hook"), "names the fix: {said}");
         assert!(said.contains("not enforced"), "names the scope: {said}");
@@ -387,7 +444,8 @@ mod tests {
     #[test]
     fn an_instrumented_report_is_silent_about_it() {
         let ledger = held(vec![row("aaa", 2, 100)]);
-        let said = render_human(&report(&ledger, Filter::default(), true));
+        let said =
+            render_human(&report(&ledger, Filter::default(), Witness::BOTH));
         assert!(!said.contains("unmeasured"), "{said}");
     }
 
@@ -396,7 +454,7 @@ mod tests {
     #[test]
     fn the_plain_log_still_lists_rows_when_uninstrumented() {
         let ledger = held(vec![row("aaa", 0, 100)]);
-        let out = report(&ledger, Filter::default(), false);
+        let out = report(&ledger, Filter::default(), UNDELIVERED);
         assert_eq!(ids(&out), vec!["aaa"]);
         assert!(!out.instrumented);
     }
@@ -408,8 +466,11 @@ mod tests {
             dead: true,
             since: None,
         };
-        assert_eq!(ids(&report(&ledger, filter, true)), vec!["aaa"]);
-        assert_eq!(ids(&report(&ledger, Filter::default(), true)).len(), 2);
+        assert_eq!(ids(&report(&ledger, filter, Witness::BOTH)), vec!["aaa"]);
+        assert_eq!(
+            ids(&report(&ledger, Filter::default(), Witness::BOTH)).len(),
+            2
+        );
     }
 
     /// The LABEL travels with the row. V11 makes sharpness and fire count
@@ -420,7 +481,7 @@ mod tests {
     fn the_class_is_reported_beside_the_fire_count() {
         let mut fuzzy = row("aaa", 0, 0);
         fuzzy.label = "S3".to_string();
-        let out = report(&held(vec![fuzzy]), Filter::default(), true);
+        let out = report(&held(vec![fuzzy]), Filter::default(), Witness::BOTH);
         let text = render_human(&out);
         assert!(text.contains("S3"), "{text}");
         assert!(text.contains("fires=0"), "{text}");
@@ -433,7 +494,7 @@ mod tests {
             dead: false,
             since: Some(500),
         };
-        assert_eq!(ids(&report(&ledger, filter, true)), vec!["new"]);
+        assert_eq!(ids(&report(&ledger, filter, Witness::BOTH)), vec!["new"]);
     }
 
     /// A row recorded EXACTLY at the floor is included. A cutoff that
@@ -446,7 +507,12 @@ mod tests {
             since: Some(500),
         };
         assert_eq!(
-            ids(&report(&held(vec![row("edge", 1, 500)]), filter, true)).len(),
+            ids(&report(
+                &held(vec![row("edge", 1, 500)]),
+                filter,
+                Witness::BOTH
+            ))
+            .len(),
             1
         );
     }
@@ -462,7 +528,10 @@ mod tests {
             dead: true,
             since: Some(500),
         };
-        assert_eq!(ids(&report(&ledger, filter, true)), vec!["new-dead"]);
+        assert_eq!(
+            ids(&report(&ledger, filter, Witness::BOTH)),
+            vec!["new-dead"]
+        );
     }
 
     #[test]
@@ -499,7 +568,7 @@ mod tests {
     fn the_order_is_the_ledgers_order() {
         let ledger = held(vec![row("second", 9, 0), row("first", 0, 0)]);
         assert_eq!(
-            ids(&report(&ledger, Filter::default(), true)),
+            ids(&report(&ledger, Filter::default(), Witness::BOTH)),
             vec!["second", "first"]
         );
     }
@@ -508,8 +577,11 @@ mod tests {
     /// NULL rather than a char/4 stand-in that looks measured.
     #[test]
     fn reclaim_is_absent_rather_than_estimated() {
-        let out =
-            report(&held(vec![row("aaa", 0, 0)]), Filter::default(), true);
+        let out = report(
+            &held(vec![row("aaa", 0, 0)]),
+            Filter::default(),
+            Witness::BOTH,
+        );
         assert_eq!(out.entries.first().and_then(|e| e.reclaimed), None);
         assert!(render_human(&out).contains("net=-"), "{out:?}");
     }
@@ -519,8 +591,11 @@ mod tests {
     /// corpus that shrank.
     #[test]
     fn a_losing_extraction_reports_a_negative_net() {
-        let mut out =
-            report(&held(vec![row("aaa", 0, 0)]), Filter::default(), true);
+        let mut out = report(
+            &held(vec![row("aaa", 0, 0)]),
+            Filter::default(),
+            Witness::BOTH,
+        );
         if let Some(entry) = out.entries.first_mut() {
             entry.reclaimed = Some(-10);
         }
@@ -534,7 +609,7 @@ mod tests {
         let text = render_human(&report(
             &held(vec![wrapped]),
             Filter::default(),
-            true,
+            Witness::BOTH,
         ));
         assert!(text.contains("\n  - first line\n"), "{text}");
         assert!(text.contains("\n    continued\n"), "{text}");
@@ -543,8 +618,68 @@ mod tests {
     #[test]
     fn an_empty_ledger_renders_nothing() {
         assert_eq!(
-            render_human(&report(&held(Vec::new()), Filter::default(), true)),
+            render_human(&report(
+                &held(Vec::new()),
+                Filter::default(),
+                Witness::BOTH
+            )),
             ""
         );
+    }
+
+    fn enforced_row(id: &str, fires: u64, enforced: u64) -> ledger::Extracted {
+        ledger::Extracted {
+            enforced,
+            ..row(id, fires, 0)
+        }
+    }
+
+    fn dead() -> Filter {
+        Filter {
+            dead: true,
+            since: None,
+        }
+    }
+
+    /// V66: enforced-but-never-delivered is ALIVE. The gate runs it and it
+    /// held, which is the use `--dead` exists to protect.
+    #[test]
+    fn a_row_only_enforced_is_not_dead() {
+        let ledger = held(vec![
+            enforced_row("gated", 0, 4),
+            enforced_row("quiet", 0, 0),
+        ]);
+        assert_eq!(ids(&report(&ledger, dead(), Witness::BOTH)), vec!["quiet"]);
+    }
+
+    /// Each counter is witnessed by its OWN journal (V66): delivered counts
+    /// with no enforced journal still cannot name a row dead.
+    #[test]
+    fn dead_names_nothing_while_the_enforced_counter_is_unwritten() {
+        let ledger = held(vec![enforced_row("quiet", 2, 0)]);
+        let witness = Witness {
+            delivered: true,
+            enforced: false,
+        };
+        let out = report(&ledger, dead(), witness);
+        assert!(out.entries.is_empty());
+        let said = render_human(&out);
+        assert!(said.starts_with("unmeasured"), "{said}");
+        assert!(said.contains(".rekall/enforced"), "names the fix: {said}");
+    }
+
+    #[test]
+    fn both_columns_are_shown() {
+        let ledger = held(vec![enforced_row("aaa", 2, 5)]);
+        let said =
+            render_human(&report(&ledger, Filter::default(), Witness::BOTH));
+        assert!(said.contains("fires=2  enforced=5"), "{said}");
+    }
+
+    #[test]
+    fn the_dead_scope_says_a_hand_run_counts() {
+        let ledger = held(vec![enforced_row("quiet", 0, 0)]);
+        let said = render_human(&report(&ledger, dead(), Witness::BOTH));
+        assert!(said.contains("by hand"), "{said}");
     }
 }

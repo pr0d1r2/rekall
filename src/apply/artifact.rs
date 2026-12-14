@@ -335,6 +335,17 @@ const RULE_TEMPLATE: &str = "\
 #
 {EXAMPLE}
 #
+# When the check PASSES, end with the ENFORCED callback (V66). It is
+# ADVISORY: it never changes this script's exit, and an absent `rekall`
+# is named rather than skipped. A hook-launched run is not counted twice.
+#
+#   if command -v rekall >/dev/null 2>&1; then
+#       rekall hook --enforced {ID} || true
+#   else
+#       echo 'rekall: not on PATH, the enforced count was skipped' >&2
+#   fi
+#   exit 0
+#
 echo 'rekall: {ARTIFACT} is not implemented yet' >&2
 exit 1
 ";
@@ -446,6 +457,18 @@ mod tests {
                 "{label}: {script}"
             );
         }
+    }
+
+    /// V66: the generated runner carries the callback line naming ITS id,
+    /// commented like every other line that would execute.
+    #[test]
+    fn a_generated_runner_names_the_enforced_callback_for_its_id() {
+        let script = text(&step("abc1234", 1, 1, "M1"));
+        assert!(
+            script.contains("#       rekall hook --enforced abc1234 || true"),
+            "{script}"
+        );
+        assert!(script.contains("is named"), "{script}");
     }
 
     fn blocks_stay_empty(out: &str) -> bool {

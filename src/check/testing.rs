@@ -20,6 +20,7 @@ pub(super) fn row(label: &str) -> ledger::Extracted {
         artifact: ".rekall/rules/no-main.sh".to_string(),
         fires: 0,
         at: 0,
+        enforced: 0,
         issued_to: String::new(),
     }
 }

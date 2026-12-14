@@ -123,6 +123,7 @@ pub fn row_for(step: &plan::Step, at: u64) -> ledger::Extracted {
         artifact: step.artifact.clone(),
         fires: 0,
         at,
+        enforced: 0,
         issued_to: String::new(),
     }
 }

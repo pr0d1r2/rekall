@@ -43,7 +43,7 @@ id|status|task|cites
 T69|x|`--dead` REPORTS its own instrumentation: ⊥ journal = `unmeasured`, & a row is named dead ONLY where the counter has been written & stayed 0|V55,`.:V22`
 T70|x|SECOND counter: an ENFORCED count the gate increments, separate from the delivered one. Needs the runner to call back ∴ a decision about the gate contract first|V55
 T83|x|`instrumented` reads BOTH witnesses ∴ a folded count still answers `--dead`|V65,`.:V22`
-T84|.|build the ENFORCED counter V66 decides: ledger journal & fold (`src/ledger`), the runner callback line (`src/apply`), the hook-run mark (`src/runner`), both columns in `log` & `--dead`|V66
+T84|x|build the ENFORCED counter V66 decides: ledger journal & fold (`src/ledger`), the runner callback line (`src/apply`), the hook-run mark (`src/runner`), both columns in `log` & `--dead`|V66
 
 ## §B BUGS
 

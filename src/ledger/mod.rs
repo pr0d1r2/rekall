@@ -35,6 +35,13 @@ pub const FILE: &str = "ledger.toml";
 /// write-ahead log has.
 pub const FIRES: &str = "fires";
 
+/// The ENFORCED journal (V66): a SECOND counter, same shape as `FIRES`.
+///
+/// Appended by a runner's own callback when its check ran and the rule
+/// HELD. Its own file, never a second meaning of `fires`: one column
+/// holding two quantities is the V55 defect again.
+pub const ENFORCED: &str = "enforced";
+
 /// One extraction, with everything `revert` needs.
 #[derive(
     Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize,
@@ -64,6 +71,11 @@ pub struct Extracted {
     /// law, and both need to be visible rather than inferred.
     #[serde(default)]
     pub fires: u64,
+    /// How many times the artifact's runner ran and the rule HELD outside
+    /// `rekall` (V66); a hand run counts too. WRITTEN ONLY WHEN NONZERO, so
+    /// a ledger that never saw a callback is byte-identical.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub enforced: u64,
     /// Unix seconds. An integer rather than a formatted date, so `log
     /// --since` can compare without this crate learning calendars or
     /// taking a date dependency for one column.
@@ -86,6 +98,10 @@ pub struct Extracted {
     /// as by this crate.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub issued_to: String,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// A statement `catch` proposed. Report-only for the corpus; promotion goes
@@ -161,7 +177,12 @@ pub fn path_in(base: &Path) -> PathBuf {
 /// and invite `apply` to redo work that was already done.
 pub fn load(path: &Path) -> Result<Ledger, Error> {
     let mut held = read_toml(path)?;
-    fold(&mut held, &tally(&fires_beside(path)));
+    fold(&mut held, &tally(&fires_beside(path)), |row, extra| {
+        row.fires = row.fires.saturating_add(extra);
+    });
+    fold(&mut held, &tally(&enforced_beside(path)), |row, extra| {
+        row.enforced = row.enforced.saturating_add(extra);
+    });
     Ok(held)
 }
 
@@ -182,6 +203,17 @@ fn read_toml(path: &Path) -> Result<Ledger, Error> {
 #[must_use]
 pub fn fires_beside(path: &Path) -> PathBuf {
     path.parent().unwrap_or(Path::new(".")).join(FIRES)
+}
+
+#[must_use]
+pub fn enforced_beside(path: &Path) -> PathBuf {
+    path.parent().unwrap_or(Path::new(".")).join(ENFORCED)
+}
+
+/// Count one ENFORCED run (V66). APPENDS, as `record_fire` does -- the
+/// journal is the file passed, and it is `enforced_beside` the ledger.
+pub fn record_enforced(path: &Path, id: &str) -> Result<(), Error> {
+    record_fire(path, id)
 }
 
 /// Count one firing (V34). APPENDS -- see `FIRES`.
@@ -235,10 +267,13 @@ fn tally(path: &Path) -> std::collections::BTreeMap<String, u64> {
     out
 }
 
-fn fold(held: &mut Ledger, tally: &std::collections::BTreeMap<String, u64>) {
+fn fold(
+    held: &mut Ledger,
+    tally: &std::collections::BTreeMap<String, u64>,
+    add: fn(&mut Extracted, u64),
+) {
     for row in &mut held.extracted {
-        let extra = tally.get(&row.id).copied().unwrap_or(0);
-        row.fires = row.fires.saturating_add(extra);
+        add(row, tally.get(&row.id).copied().unwrap_or(0));
     }
 }
 
@@ -266,6 +301,7 @@ pub fn save(path: &Path, ledger: &Ledger) -> Result<(), Error> {
         cause,
     })?;
     let _ = std::fs::remove_file(fires_beside(path));
+    let _ = std::fs::remove_file(enforced_beside(path));
     Ok(())
 }
 
@@ -385,6 +421,7 @@ mod tests {
             artifact: ".claude/rules/no-main.sh".to_string(),
             fires: 0,
             at: 1_700_000_000,
+            enforced: 0,
             issued_to: String::new(),
         }
     }
@@ -552,6 +589,34 @@ mod tests {
         );
     }
 
+    /// V66: the ENFORCED journal folds into its OWN column, never into
+    /// `fires`, and is unlinked with the fold like the fire journal.
+    #[test]
+    fn the_enforced_journal_folds_into_its_own_column() {
+        let path = one_row("enforced-fold");
+        let _ = record_enforced(&enforced_beside(&path), "aaa");
+        let _ = record_enforced(&enforced_beside(&path), "aaa");
+        let held = load(&path).unwrap_or_default();
+        let counts = held.extracted.first().map(|r| (r.fires, r.enforced));
+        assert_eq!(counts, Some((0, 2)));
+        let _ = save(&path, &held);
+        assert!(!enforced_beside(&path).exists(), "the journal survived");
+        let again = load(&path).unwrap_or_default();
+        assert_eq!(
+            again.extracted.first().map(|r| (r.fires, r.enforced)),
+            Some((0, 2)),
+            "counted twice or lost"
+        );
+    }
+
+    /// A ledger that never saw a callback is byte-identical: the column is
+    /// written only when nonzero.
+    #[test]
+    fn a_zero_enforced_count_is_not_written() {
+        let path = one_row("enforced-quiet");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(!text.contains("enforced"), "{text}");
+    }
     /// A journal line naming an id nothing holds is IGNORED, not fatal --
     /// a revert racing a hook loses a count rather than corrupting a row.
     #[test]
