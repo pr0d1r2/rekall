@@ -468,9 +468,15 @@ impl Ledger {
 
     /// Artifacts that have never fired. A rule that never fires is a wrong
     /// trigger or a dead law; both need to be VISIBLE rather than inferred.
+    ///
+    /// Never DELIVERED and never ENFORCED (`src/log:V66`): a rule its gate
+    /// runs and holds is alive whatever `fires` says.
     #[must_use]
     pub fn dead(&self) -> Vec<&Extracted> {
-        self.extracted.iter().filter(|row| row.fires == 0).collect()
+        self.extracted
+            .iter()
+            .filter(|row| row.fires == 0 && row.enforced == 0)
+            .collect()
     }
 
     /// Propose a candidate. Duplicate ids are ignored, so re-running
@@ -713,6 +719,21 @@ mod tests {
             .and_then(|l| l.extracted.first().map(|r| r.enforced))
     }
 
+    /// A ledger write that fails puts EVERY detached line back: the counts
+    /// it held never reached the file, so the journal is still their store.
+    #[test]
+    fn a_failed_write_returns_the_journal() {
+        let path = one_row("enforced-unwritten");
+        let journal = enforced_beside(&path);
+        let _ = record_enforced(&journal, "aaa");
+        let held = load(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::create_dir_all(&path);
+        assert!(matches!(save(&path, &held), Err(Error::Write { .. })));
+        let kept = std::fs::read_to_string(&journal).unwrap_or_default();
+        assert_eq!(kept, "aaa\n", "a count was lost with the write");
+    }
+
     /// A journal that cannot be compacted fails the save BEFORE the ledger
     /// is written, so the next read cannot count its lines twice.
     #[test]
@@ -827,12 +848,17 @@ mod tests {
         assert_eq!(ledger.find("abc").map(|held| held.fires), Some(2));
     }
 
-    /// V11: a never-fired artifact is DETECTABLE.
+    /// V11: a never-fired artifact is DETECTABLE. V66: one enforced but
+    /// never delivered is ALIVE, here as in `log`.
     #[test]
     fn dead_lists_only_artifacts_that_never_fired() {
         let mut ledger = Ledger::default();
         ledger.record(row("aaa1111"));
         ledger.record(row("bbb2222"));
+        ledger.record(Extracted {
+            enforced: 3,
+            ..row("ccc3333")
+        });
         ledger.fired("aaa1111");
         let dead: Vec<String> =
             ledger.dead().iter().map(|held| held.id.clone()).collect();
