@@ -2,7 +2,7 @@ use super::{
     Env, Format, Output, choose, load_corpus, need, net_reclaim, parse_format,
 };
 use crate::{hook, plan, scan};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 /// `plan` takes one or more ids plus `--out` and the usual flags.
 #[derive(Debug, Default)]
 pub struct PlanArgs {
@@ -70,11 +70,10 @@ fn name_host_gates(built: &mut plan::Plan, base: &Path) {
     let Some((dir, pkl)) = host_config(&base) else {
         return;
     };
-    let offset = base.strip_prefix(&dir).unwrap_or(Path::new(""));
     let srcs: Vec<String> = built
         .steps
         .iter()
-        .map(|step| repo_relative(&dir, offset, &step.src))
+        .map(|step| repo_relative(&dir, &base, &step.src))
         .collect();
     let refs: Vec<&str> = srcs.iter().map(String::as_str).collect();
     built.notes.extend(plan::gate_notes(&refs, &pkl));
@@ -93,22 +92,37 @@ fn host_config(base: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// Repo-relative form of a source. `~/` sources and absolute sources outside
-/// `dir` are not in the repo, so they pass through and no glob covers them.
-/// An absolute source inside `dir` is named from `dir`, where globs are
-/// rooted. A bare `~` is an ordinary relative name, as `resolve_name` reads it.
-fn repo_relative(dir: &Path, offset: &Path, src: &str) -> String {
+/// Repo-relative form of a source, resolved against `base` first so a `..`
+/// in it is taken before the glob sees it: `-C sub` with `../CLAUDE.md` is
+/// `CLAUDE.md`. `~/` sources and sources outside `dir` are not in the repo,
+/// so they pass through and no glob covers them. A bare `~` is an ordinary
+/// relative name, as `resolve_name` reads it.
+fn repo_relative(dir: &Path, base: &Path, src: &str) -> String {
     if src.starts_with("~/") {
         return src.to_string();
     }
-    let path = Path::new(src);
-    if path.is_absolute() {
-        return path.strip_prefix(dir).map_or_else(
-            |_| src.to_string(),
-            |inside| inside.to_string_lossy().into_owned(),
-        );
+    let path = lexical(&base.join(src));
+    path.strip_prefix(dir).map_or_else(
+        |_| path.to_string_lossy().into_owned(),
+        |inside| inside.to_string_lossy().into_owned(),
+    )
+}
+
+/// `path` with `.` dropped and each `..` taken against the component before
+/// it. Lexical on purpose: the source may not exist, and `canonicalize` would
+/// follow symlinks the corpus never named.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
     }
-    offset.join(src).to_string_lossy().into_owned()
+    out
 }
 
 fn built_from(
@@ -444,18 +458,42 @@ mod tests {
     #[test]
     fn sources_are_named_from_the_host_config_directory() {
         let dir = Path::new("/repo");
-        let sub = Path::new("sub");
-        assert_eq!(repo_relative(dir, sub, "CLAUDE.md"), "sub/CLAUDE.md");
+        let base = Path::new("/repo/sub");
+        assert_eq!(repo_relative(dir, base, "CLAUDE.md"), "sub/CLAUDE.md");
         assert_eq!(
-            repo_relative(dir, sub, "~draft/CLAUDE.md"),
+            repo_relative(dir, base, "~draft/CLAUDE.md"),
             "sub/~draft/CLAUDE.md"
         );
-        assert_eq!(repo_relative(dir, sub, "/repo/CLAUDE.md"), "CLAUDE.md");
+        assert_eq!(repo_relative(dir, base, "/repo/CLAUDE.md"), "CLAUDE.md");
+        assert_eq!(repo_relative(dir, base, "~/CLAUDE.md"), "~/CLAUDE.md");
+    }
+
+    /// A `..` out of `-C` is taken before the glob sees it, so the root
+    /// `../CLAUDE.md` is still the repo's `CLAUDE.md`.
+    #[test]
+    fn a_parent_component_is_resolved_before_the_glob_sees_it() {
+        let dir = Path::new("/repo");
+        let base = Path::new("/repo/sub");
+        assert_eq!(repo_relative(dir, base, "../CLAUDE.md"), "CLAUDE.md");
         assert_eq!(
-            repo_relative(dir, sub, "/elsewhere/CLAUDE.md"),
+            repo_relative(dir, base, "../../elsewhere/CLAUDE.md"),
             "/elsewhere/CLAUDE.md"
         );
-        assert_eq!(repo_relative(dir, sub, "~/CLAUDE.md"), "~/CLAUDE.md");
+    }
+
+    /// Outside the repo, a source is absolute, so no repo glob covers it.
+    #[test]
+    fn a_source_outside_the_repo_stays_absolute() {
+        let dir = Path::new("/repo");
+        let base = Path::new("/repo/sub");
+        assert_eq!(
+            repo_relative(dir, base, "/elsewhere/CLAUDE.md"),
+            "/elsewhere/CLAUDE.md"
+        );
+        assert_eq!(
+            repo_relative(dir, base, "../../../CLAUDE.md"),
+            "/CLAUDE.md"
+        );
     }
 
     /// A repository with `hk.pkl` at its root and a `-C` subdirectory.
