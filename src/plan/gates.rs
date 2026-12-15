@@ -67,13 +67,24 @@ fn step_name(line: &str) -> Option<String> {
 fn globs_of(line: &str) -> Option<Vec<String>> {
     let rest = line.strip_prefix("glob")?.trim_start();
     let list = rest.strip_prefix('=')?.trim_start().strip_prefix("List(")?;
-    Some(
-        list.split('"')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_string)
-            .collect(),
-    )
+    quoted_strings(list)
+}
+
+/// The quoted strings at the head of a list, read in order and stopping at
+/// the first token that is not one, so a trailing comment is never read.
+fn quoted_strings(mut list: &str) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    list = list.trim_start();
+    while let Some(quoted) = list.strip_prefix('"') {
+        let (glob, after) = quoted.split_once('"')?;
+        found.push(glob.to_string());
+        list = after
+            .trim_start()
+            .strip_prefix(',')
+            .unwrap_or(after)
+            .trim_start();
+    }
+    Some(found)
 }
 
 fn covers(globs: &[String], path: &str) -> bool {
@@ -140,6 +151,13 @@ mod tests {
     #[test]
     fn a_relative_name_with_a_tilde_is_still_matched() {
         assert_eq!(gates_for("~draft/lib.rs", PKL), vec!["fmt"]);
+    }
+
+    #[test]
+    fn a_quoted_name_in_a_trailing_comment_is_not_a_glob() {
+        let pkl = "[\"docs\"] {\n  glob = List(\"README.md\") // not \"CLAUDE.md\"\n}\n";
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
+        assert_eq!(gates_for("README.md", pkl), vec!["docs"]);
     }
 
     #[test]
