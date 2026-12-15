@@ -41,12 +41,19 @@ fn steps(pkl: &str) -> Vec<(String, Vec<String>)> {
             continue;
         }
         if let Some(name) = step_name(line) {
+            found.extend(header_glob(&name, line));
             current = Some(name);
         } else if let (Some(name), Some(globs)) = (&current, globs_of(line)) {
             found.push((name.clone(), globs));
         }
     }
     found
+}
+
+/// A glob written on the header line itself, after its `{`.
+fn header_glob(name: &str, line: &str) -> Option<(String, Vec<String>)> {
+    let body = line.split_once('{')?.1.trim();
+    Some((name.to_string(), globs_of(body)?))
 }
 
 /// `["fmt"] {` -> `fmt`.
@@ -133,6 +140,12 @@ mod tests {
     #[test]
     fn a_relative_name_with_a_tilde_is_still_matched() {
         assert_eq!(gates_for("~draft/lib.rs", PKL), vec!["fmt"]);
+    }
+
+    #[test]
+    fn a_glob_on_the_step_header_line_is_named() {
+        let pkl = "[\"docs\"] { glob = List(\"CLAUDE.md\") }\n";
+        assert_eq!(gates_for("CLAUDE.md", pkl), vec!["docs"]);
     }
 
     #[test]
