@@ -701,14 +701,21 @@ local fast = new Mapping<String, Step> {
     depends = List("clippy")
     check = """
       mkdir -p target
-      cargo package --list --allow-dirty 2>/dev/null | sort > target/crate-files.txt || { echo 'hk: `cargo package --list` failed, so what the tarball would ship could not be read at all.' >&2; exit 1; }
+      cargo package --list --allow-dirty > target/crate-files.raw || { echo 'hk: `cargo package --list` failed, so what the tarball would ship could not be read at all.' >&2; exit 1; }
+      sort target/crate-files.raw > target/crate-files.txt
       diff -q .crate-files target/crate-files.txt >/dev/null || { echo 'hk: what the .crate SHIPS changed. The lines below are the difference between the recorded file set and the one this tree would publish. If it is intended, run `hk fix -S crate-files` to record it -- the pre-commit hook does this for you. If it is not, something was added, deleted or excluded by accident.' >&2; diff .crate-files target/crate-files.txt >&2; exit 1; }
       """
     // Records rather than judges. The point is never that a change is
     // wrong -- it is that a change is SEEN, in a diff, by whoever is about
     // to publish.
+    //
+    // Never `cargo ... | sort > .crate-files`: a pipeline exits with
+    // `sort`'s status, so a failed listing would pass as an EMPTY record
+    // -- and pre-commit stages what this writes into the commit.
     fix = """
-      cargo package --list --allow-dirty 2>/dev/null | sort > .crate-files || { echo 'hk: `cargo package --list` failed, so there is nothing to record.' >&2; exit 1; }
+      mkdir -p target
+      cargo package --list --allow-dirty > target/crate-files.raw || { echo 'hk: `cargo package --list` failed, so there is nothing to record.' >&2; exit 1; }
+      sort target/crate-files.raw > .crate-files
       """
     stage = List(".crate-files")
   }
@@ -761,8 +768,9 @@ local all = (fast) {
 
   // Publishing does not ship the REPO, it ships a tarball whose file set is
   // DERIVED -- git-tracked, minus `exclude`. That is a second file set
-  // nothing else in this repo examines.
-  // the right files, and only the first was ever asked here. `.crate-files`
+  // nothing else in this repo examines. Two questions, then: does the
+  // tarball build, and does it ship the right files -- and only the first
+  // was ever asked here. `.crate-files`
   // records the second answer so a change to it lands in a DIFF a reviewer
   // reads, rather than being discovered by a consumer at publish time.
   //
