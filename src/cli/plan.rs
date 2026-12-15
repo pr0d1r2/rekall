@@ -74,7 +74,7 @@ fn name_host_gates(built: &mut plan::Plan, base: &Path) {
     let srcs: Vec<String> = built
         .steps
         .iter()
-        .map(|step| repo_relative(offset, &step.src))
+        .map(|step| repo_relative(&dir, offset, &step.src))
         .collect();
     let refs: Vec<&str> = srcs.iter().map(String::as_str).collect();
     built.notes.extend(plan::gate_notes(&refs, &pkl));
@@ -93,10 +93,20 @@ fn host_config(base: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// `~` and absolute sources are not under the repo, so they pass through.
-fn repo_relative(offset: &Path, src: &str) -> String {
-    if src.starts_with('~') || Path::new(src).is_absolute() {
+/// Repo-relative form of a source. `~/` sources and absolute sources outside
+/// `dir` are not in the repo, so they pass through and no glob covers them.
+/// An absolute source inside `dir` is named from `dir`, where globs are
+/// rooted. A bare `~` is an ordinary relative name, as `resolve_name` reads it.
+fn repo_relative(dir: &Path, offset: &Path, src: &str) -> String {
+    if src.starts_with("~/") {
         return src.to_string();
+    }
+    let path = Path::new(src);
+    if path.is_absolute() {
+        return path.strip_prefix(dir).map_or_else(
+            |_| src.to_string(),
+            |inside| inside.to_string_lossy().into_owned(),
+        );
     }
     offset.join(src).to_string_lossy().into_owned()
 }
@@ -427,6 +437,25 @@ mod tests {
         let id = first_scan_id(&sub);
         let text = plan_in(&sub, &[&id]).map(|o| o.text).unwrap_or_default();
         assert!(text.contains("sub/CLAUDE.md is gated by"), "{text}");
+    }
+
+    /// `repo_relative` is the adapter every source passes through before
+    /// `gates_for`, so each branch is pinned here.
+    #[test]
+    fn sources_are_named_from_the_host_config_directory() {
+        let dir = Path::new("/repo");
+        let sub = Path::new("sub");
+        assert_eq!(repo_relative(dir, sub, "CLAUDE.md"), "sub/CLAUDE.md");
+        assert_eq!(
+            repo_relative(dir, sub, "~draft/CLAUDE.md"),
+            "sub/~draft/CLAUDE.md"
+        );
+        assert_eq!(repo_relative(dir, sub, "/repo/CLAUDE.md"), "CLAUDE.md");
+        assert_eq!(
+            repo_relative(dir, sub, "/elsewhere/CLAUDE.md"),
+            "/elsewhere/CLAUDE.md"
+        );
+        assert_eq!(repo_relative(dir, sub, "~/CLAUDE.md"), "~/CLAUDE.md");
     }
 
     /// A repository with `hk.pkl` at its root and a `-C` subdirectory.
