@@ -36,10 +36,7 @@ pub fn gates_for(path: &str, pkl: &str) -> Vec<String> {
 fn steps(pkl: &str) -> Vec<(String, Vec<String>)> {
     let mut found = Vec::new();
     let mut current: Option<String> = None;
-    for line in pkl.lines().map(str::trim) {
-        if line.starts_with("//") {
-            continue;
-        }
+    for line in live_lines(pkl) {
         if let Some(name) = step_name(line) {
             found.extend(header_glob(&name, line));
             current = Some(name);
@@ -48,6 +45,20 @@ fn steps(pkl: &str) -> Vec<(String, Vec<String>)> {
         }
     }
     found
+}
+
+/// The trimmed lines outside `//` and `/* ... */` comments.
+fn live_lines(pkl: &str) -> Vec<&str> {
+    let mut live = Vec::new();
+    let mut in_block = false;
+    for line in pkl.lines().map(str::trim) {
+        if in_block || line.starts_with("/*") {
+            in_block = !line.contains("*/");
+        } else if !line.starts_with("//") {
+            live.push(line);
+        }
+    }
+    live
 }
 
 /// A glob written on the header line itself, after its `{`.
@@ -158,6 +169,12 @@ mod tests {
         let pkl = "[\"docs\"] {\n  glob = List(\"README.md\") // not \"CLAUDE.md\"\n}\n";
         assert!(gates_for("CLAUDE.md", pkl).is_empty());
         assert_eq!(gates_for("README.md", pkl), vec!["docs"]);
+    }
+
+    #[test]
+    fn a_step_inside_a_block_comment_is_not_named() {
+        let pkl = "/*\n[\"old\"] {\n  glob = List(\"CLAUDE.md\")\n}\n*/\n/* [\"one\"] { glob = List(\"CLAUDE.md\") } */\n";
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
     }
 
     #[test]
