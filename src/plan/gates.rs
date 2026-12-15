@@ -15,11 +15,12 @@ use crate::corpus;
 
 /// Names of the glob-carrying steps in `pkl` whose globs cover `path`.
 ///
-/// A path that is absolute or `~`-prefixed lives outside the repo, where
-/// repo-relative globs say nothing, so it is covered by none.
+/// A path that is absolute or `~/`-prefixed lives outside the repo, where
+/// repo-relative globs say nothing, so it is covered by none. A bare `~`
+/// (`~draft/CLAUDE.md`) is an ordinary relative name, as `resolve_name` reads it.
 #[must_use]
 pub fn gates_for(path: &str, pkl: &str) -> Vec<String> {
-    if path.starts_with('~') || path.starts_with('/') {
+    if path.starts_with("~/") || path.starts_with('/') {
         return Vec::new();
     }
     let mut names = Vec::new();
@@ -127,6 +128,11 @@ mod tests {
     fn a_file_outside_the_repo_is_covered_by_nothing() {
         assert!(gates_for("~/CLAUDE.md", PKL).is_empty());
         assert!(gates_for("/x/CLAUDE.md", PKL).is_empty());
+    }
+
+    #[test]
+    fn a_relative_name_with_a_tilde_is_still_matched() {
+        assert_eq!(gates_for("~draft/lib.rs", PKL), vec!["fmt"]);
     }
 
     #[test]
