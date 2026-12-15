@@ -40,7 +40,7 @@ V57: `plan` NAMES the DELIVERY wiring, ⊥ only the artifact's own. An `M` row a
 ## §T TASKS
 
 id|status|task|cites
-T48|.|`plan` NAMES the host's own format gates before rewriting a file this crate ⊥ owns|`apply:V16`
+T48|x|`plan` NAMES the host's own format gates before rewriting a file this crate ⊥ owns|`apply:V16`
 T73|x|`wiring_for` takes DELIVERED: an `S` row in a project with ⊥ hook names wiring `rekall hook` beside its trigger obligation|V57,`src/check:V56`
 
 ## §B BUGS

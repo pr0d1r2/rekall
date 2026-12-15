@@ -75,6 +75,7 @@ src/log/SPEC.md
 src/log/mod.rs
 src/main.rs
 src/plan/SPEC.md
+src/plan/gates.rs
 src/plan/mod.rs
 src/plan/stale.rs
 src/recall/SPEC.md

@@ -389,6 +389,8 @@ fn fingerprints_for(
     out
 }
 
+mod gates;
+pub use gates::{gates_for, note as gate_note, notes as gate_notes};
 mod stale;
 pub use stale::{Stale, staleness};
 
