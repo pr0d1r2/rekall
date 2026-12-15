@@ -54,7 +54,19 @@ pub fn plan_command(flags: &[String], env: &Env) -> Result<Output, String> {
         .iter()
         .map(|path| plan::emptied_note(path))
         .collect();
+    name_host_gates(&mut built, &base);
     emit_plan(&built, &args, &base)
+}
+
+/// T48: name the host's own gates over a file before it is rewritten.
+fn name_host_gates(built: &mut plan::Plan, base: &Path) {
+    let Ok(pkl) = std::fs::read_to_string(base.join("hk.pkl")) else {
+        return;
+    };
+    let srcs: Vec<&str> =
+        built.steps.iter().map(|step| step.src.as_str()).collect();
+    let found = plan::gate_notes(&srcs, &pkl);
+    built.notes.extend(found);
 }
 
 fn built_from(
