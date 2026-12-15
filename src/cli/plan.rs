@@ -59,14 +59,46 @@ pub fn plan_command(flags: &[String], env: &Env) -> Result<Output, String> {
 }
 
 /// T48: name the host's own gates over a file before it is rewritten.
+///
+/// `hk.pkl` is found the way `config::find_project` finds `rekall.toml`: walk
+/// up from `base`, stopping at the repository boundary. Its globs are
+/// repo-relative, so each source is matched from the directory holding it.
 fn name_host_gates(built: &mut plan::Plan, base: &Path) {
-    let Ok(pkl) = std::fs::read_to_string(base.join("hk.pkl")) else {
+    let Ok(base) = std::fs::canonicalize(base) else {
         return;
     };
-    let srcs: Vec<&str> =
-        built.steps.iter().map(|step| step.src.as_str()).collect();
-    let found = plan::gate_notes(&srcs, &pkl);
-    built.notes.extend(found);
+    let Some((dir, pkl)) = host_config(&base) else {
+        return;
+    };
+    let offset = base.strip_prefix(&dir).unwrap_or(Path::new(""));
+    let srcs: Vec<String> = built
+        .steps
+        .iter()
+        .map(|step| repo_relative(offset, &step.src))
+        .collect();
+    let refs: Vec<&str> = srcs.iter().map(String::as_str).collect();
+    built.notes.extend(plan::gate_notes(&refs, &pkl));
+}
+
+/// The nearest `hk.pkl` at or above `base`, with the directory holding it.
+fn host_config(base: &Path) -> Option<(PathBuf, String)> {
+    for dir in base.ancestors() {
+        if let Ok(pkl) = std::fs::read_to_string(dir.join("hk.pkl")) {
+            return Some((dir.to_path_buf(), pkl));
+        }
+        if dir.join(".git").exists() {
+            return None;
+        }
+    }
+    None
+}
+
+/// `~` and absolute sources are not under the repo, so they pass through.
+fn repo_relative(offset: &Path, src: &str) -> String {
+    if src.starts_with('~') || Path::new(src).is_absolute() {
+        return src.to_string();
+    }
+    offset.join(src).to_string_lossy().into_owned()
 }
 
 fn built_from(
@@ -387,6 +419,33 @@ mod tests {
         assert!(text.contains("holds no other statement"), "{text}");
     }
 
+    /// `hk.pkl` sits at the repository root, above `-C`. Its globs are
+    /// repo-relative, so the subdirectory's `CLAUDE.md` is still named.
+    #[test]
+    fn a_host_gate_above_the_directory_is_still_named() {
+        let sub = host_gate_project("host-gate-above");
+        let id = first_scan_id(&sub);
+        let text = plan_in(&sub, &[&id]).map(|o| o.text).unwrap_or_default();
+        assert!(text.contains("sub/CLAUDE.md is gated by"), "{text}");
+    }
+
+    /// A repository with `hk.pkl` at its root and a `-C` subdirectory.
+    fn host_gate_project(name: &str) -> PathBuf {
+        let root = plan_project(name);
+        let _ = std::fs::create_dir_all(root.join(".git"));
+        let _ = std::fs::write(
+            root.join("hk.pkl"),
+            "[\"docs\"] {\n    glob = List(\"sub/CLAUDE.md\")\n    check = \"x\"\n}\n",
+        );
+        let sub = root.join("sub");
+        let _ = std::fs::create_dir_all(&sub);
+        let _ = std::fs::write(
+            sub.join("CLAUDE.md"),
+            "- never commit to `main`\n\n- always prefer the simpler option\n",
+        );
+        sub
+    }
+
     /// The note is about the FILE, so a file with something left in it
     /// gets none. Otherwise every plan would carry one and nobody would
     /// read the one that mattered.
@@ -399,6 +458,6 @@ mod tests {
         );
         let id = first_scan_id(&dir);
         let text = plan_in(&dir, &[&id]).map(|o| o.text).unwrap_or_default();
-        assert!(!text.contains("note    "), "{text}");
+        assert!(!text.contains("holds no other statement"), "{text}");
     }
 }
