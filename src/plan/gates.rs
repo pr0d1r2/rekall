@@ -22,33 +22,68 @@ use crate::corpus;
 /// A path that is absolute or `~/`-prefixed lives outside the repo, where
 /// repo-relative globs say nothing, so it is covered by none. A bare `~`
 /// (`~draft/CLAUDE.md`) is an ordinary relative name, as `resolve_name` reads it.
+/// A step's globs are matched under its `dir`, read as hk reads it: only the
+/// literal part before the first template expression.
 #[must_use]
 pub fn gates_for(path: &str, pkl: &str) -> Vec<String> {
     if path.starts_with("~/") || path.starts_with('/') {
         return Vec::new();
     }
     let mut names = Vec::new();
-    for (name, globs) in steps(pkl) {
-        if covers(&globs, path) && !names.contains(&name) {
-            names.push(name);
+    for step in steps(pkl) {
+        if covers(&step, path) && !names.contains(&step.name) {
+            names.push(step.name);
         }
     }
     names
 }
 
-/// Each glob-carrying step: its name and its globs.
-fn steps(pkl: &str) -> Vec<(String, Vec<String>)> {
+/// A glob-carrying step: its name, its literal `dir` (empty for the repo
+/// root), and its globs.
+struct Step {
+    name: String,
+    dir: String,
+    globs: Vec<String>,
+}
+
+/// Each glob-carrying step, with `dir` and `glob` read wherever they sit.
+fn steps(pkl: &str) -> Vec<Step> {
     let mut found = Vec::new();
-    let mut current: Option<String> = None;
+    let mut current: Option<Step> = None;
     for line in live_lines(pkl) {
         if let Some(name) = step_name(line) {
-            found.extend(header_glob(&name, line));
-            current = Some(name);
-        } else if let (Some(name), Some(globs)) = (&current, globs_of(line)) {
-            found.push((name.clone(), globs));
+            found.extend(current.take());
+            current = Some(header_step(name, line));
+        } else if let Some(step) = current.as_mut() {
+            member_of(step, line);
         }
     }
+    found.extend(current);
+    found.retain(|step| !step.globs.is_empty());
     found
+}
+
+/// A step opened on its header line, with any members written after its `{`.
+fn header_step(name: String, line: &str) -> Step {
+    let mut step = Step {
+        name,
+        dir: String::new(),
+        globs: Vec::new(),
+    };
+    if let Some((_, body)) = line.split_once('{') {
+        body.split(';')
+            .for_each(|member| member_of(&mut step, member.trim()));
+    }
+    step
+}
+
+/// Reads one member of a step, `glob = ...` or `dir = ...`, into `step`.
+fn member_of(step: &mut Step, member: &str) {
+    if let Some(globs) = globs_of(member) {
+        step.globs.extend(globs);
+    } else if let Some(dir) = dir_of(member) {
+        step.dir = dir;
+    }
 }
 
 /// The trimmed lines outside `//` and `/* ... */` comments.
@@ -65,13 +100,6 @@ fn live_lines(pkl: &str) -> Vec<&str> {
     live
 }
 
-/// A glob written on the header line itself, after its `{`.
-fn header_glob(name: &str, line: &str) -> Option<(String, Vec<String>)> {
-    let body = line.split_once('{')?.1;
-    let globs = body.split(';').find_map(|member| globs_of(member.trim()))?;
-    Some((name.to_string(), globs))
-}
-
 /// `["fmt"] {` -> `fmt`, and `["eslint"] = (Builtins.eslint) {` -> `eslint`.
 fn step_name(line: &str) -> Option<String> {
     let inner = line.strip_prefix("[\"")?;
@@ -82,6 +110,19 @@ fn step_name(line: &str) -> Option<String> {
         .strip_prefix('=')
         .is_some_and(|value| value.trim_start().starts_with('('));
     (head.is_empty() || amended).then(|| name.to_string())
+}
+
+/// `dir = "docs/{{x}}"` -> `docs/`, cut at the first template expression.
+fn dir_of(member: &str) -> Option<String> {
+    let rest = member.strip_prefix("dir")?.trim_start().strip_prefix('=')?;
+    let (dir, _) = rest.trim_start().strip_prefix('"')?.split_once('"')?;
+    let literal = dir.split_once("{{").map_or(dir, |(literal, _)| literal);
+    Some(
+        literal
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_string(),
+    )
 }
 
 /// The quoted strings of a `glob = List(...)` line.
@@ -108,9 +149,22 @@ fn quoted_strings(mut list: &str) -> Option<Vec<String>> {
     Some(found)
 }
 
-fn covers(globs: &[String], path: &str) -> bool {
-    corpus::matcher(globs)
-        .is_ok_and(|held| held.is_match(std::path::Path::new(path)))
+/// Whether `step`'s globs match `path` once it is taken relative to `step.dir`.
+fn covers(step: &Step, path: &str) -> bool {
+    let Some(relative) = under(&step.dir, path) else {
+        return false;
+    };
+    corpus::matcher(&step.globs)
+        .is_ok_and(|held| held.is_match(std::path::Path::new(relative)))
+}
+
+/// `path` with `dir` stripped off its front, or `None` if it does not lie under `dir`.
+fn under<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
+    if dir.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(dir)?.strip_prefix('/')
+    }
 }
 
 /// One note per touched file that a host gate covers, in path order.
@@ -215,6 +269,29 @@ mod tests {
     fn a_regex_or_single_string_glob_is_not_read() {
         let pkl = "[\"re\"] {\n  glob = Regex(#\"^CLAUDE\\.md$\"#)\n}\n[\"one\"] {\n  glob = \"CLAUDE.md\"\n}\n";
         assert!(gates_for("CLAUDE.md", pkl).is_empty());
+    }
+
+    #[test]
+    fn a_glob_is_matched_under_the_step_dir() {
+        let pkl =
+            "[\"docs\"] {\n  dir = \"docs\"\n  glob = List(\"CLAUDE.md\")\n}\n";
+        assert_eq!(gates_for("docs/CLAUDE.md", pkl), vec!["docs"]);
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
+        assert!(gates_for("docs-old/CLAUDE.md", pkl).is_empty());
+    }
+
+    #[test]
+    fn a_dir_on_the_header_line_scopes_the_glob() {
+        let pkl = "[\"docs\"] { dir = \"docs\"; glob = List(\"CLAUDE.md\") }\n";
+        assert_eq!(gates_for("docs/CLAUDE.md", pkl), vec!["docs"]);
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
+    }
+
+    #[test]
+    fn a_templated_dir_is_scoped_to_its_literal_part_only() {
+        let pkl = "[\"docs\"] {\n  dir = \"docs/{{workspace}}\"\n  glob = List(\"CLAUDE.md\")\n}\n[\"root\"] {\n  dir = \"{{workspace}}\"\n  glob = List(\"CLAUDE.md\")\n}\n";
+        assert_eq!(gates_for("docs/CLAUDE.md", pkl), vec!["docs"]);
+        assert_eq!(gates_for("CLAUDE.md", pkl), vec!["root"]);
     }
 
     #[test]
