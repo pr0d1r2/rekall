@@ -10,6 +10,10 @@
 //! Reads `hk.pkl` as TEXT -- this crate does not parse the host's gate
 //! format (`src:V41`) -- and names only steps that carry a `glob`: a step
 //! without one runs on everything, and naming it on every file is noise.
+//! Only a `glob = List(...)` of globs is read. The schema also takes a single
+//! string or a `Regex`, and this crate has no regex engine to match the
+//! latter, so a step written either way is NOT named: the note can miss a
+//! gate, and its absence does not promise the file is ungated.
 
 use crate::corpus;
 
@@ -204,6 +208,12 @@ mod tests {
     #[test]
     fn a_plain_value_with_a_brace_in_its_comment_is_not_a_step() {
         let pkl = "[\"HK\"] = \"v\" // {\n  glob = List(\"CLAUDE.md\")\n";
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
+    }
+
+    #[test]
+    fn a_regex_or_single_string_glob_is_not_read() {
+        let pkl = "[\"re\"] {\n  glob = Regex(#\"^CLAUDE\\.md$\"#)\n}\n[\"one\"] {\n  glob = \"CLAUDE.md\"\n}\n";
         assert!(gates_for("CLAUDE.md", pkl).is_empty());
     }
 
