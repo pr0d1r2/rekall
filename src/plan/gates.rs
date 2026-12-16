@@ -63,8 +63,9 @@ fn live_lines(pkl: &str) -> Vec<&str> {
 
 /// A glob written on the header line itself, after its `{`.
 fn header_glob(name: &str, line: &str) -> Option<(String, Vec<String>)> {
-    let body = line.split_once('{')?.1.trim();
-    Some((name.to_string(), globs_of(body)?))
+    let body = line.split_once('{')?.1;
+    let globs = body.split(';').find_map(|member| globs_of(member.trim()))?;
+    Some((name.to_string(), globs))
 }
 
 /// `["fmt"] {` -> `fmt`.
@@ -180,6 +181,12 @@ mod tests {
     #[test]
     fn a_glob_on_the_step_header_line_is_named() {
         let pkl = "[\"docs\"] { glob = List(\"CLAUDE.md\") }\n";
+        assert_eq!(gates_for("CLAUDE.md", pkl), vec!["docs"]);
+    }
+
+    #[test]
+    fn a_glob_after_another_member_on_the_header_line_is_named() {
+        let pkl = "[\"docs\"] { check = \"x\"; glob = List(\"CLAUDE.md\") }\n";
         assert_eq!(gates_for("CLAUDE.md", pkl), vec!["docs"]);
     }
 
