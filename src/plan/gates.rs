@@ -68,11 +68,16 @@ fn header_glob(name: &str, line: &str) -> Option<(String, Vec<String>)> {
     Some((name.to_string(), globs))
 }
 
-/// `["fmt"] {` -> `fmt`.
+/// `["fmt"] {` -> `fmt`, and `["eslint"] = (Builtins.eslint) {` -> `eslint`.
 fn step_name(line: &str) -> Option<String> {
     let inner = line.strip_prefix("[\"")?;
     let (name, rest) = inner.split_once("\"]")?;
-    rest.trim_start().starts_with('{').then(|| name.to_string())
+    let (head, _) = rest.split_once('{')?;
+    let head = head.trim();
+    let amended = head
+        .strip_prefix('=')
+        .is_some_and(|value| value.trim_start().starts_with('('));
+    (head.is_empty() || amended).then(|| name.to_string())
 }
 
 /// The quoted strings of a `glob = List(...)` line.
@@ -188,6 +193,18 @@ mod tests {
     fn a_glob_after_another_member_on_the_header_line_is_named() {
         let pkl = "[\"docs\"] { check = \"x\"; glob = List(\"CLAUDE.md\") }\n";
         assert_eq!(gates_for("CLAUDE.md", pkl), vec!["docs"]);
+    }
+
+    #[test]
+    fn an_amended_step_entry_is_named_and_its_glob_is_not_the_previous_steps() {
+        let pkl = "[\"fmt\"] {\n  check = \"f\"\n}\n[\"eslint\"] = (Builtins.eslint) {\n  glob = List(\"CLAUDE.md\")\n}\n";
+        assert_eq!(gates_for("CLAUDE.md", pkl), vec!["eslint"]);
+    }
+
+    #[test]
+    fn a_plain_value_with_a_brace_in_its_comment_is_not_a_step() {
+        let pkl = "[\"HK\"] = \"v\" // {\n  glob = List(\"CLAUDE.md\")\n";
+        assert!(gates_for("CLAUDE.md", pkl).is_empty());
     }
 
     #[test]
