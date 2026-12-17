@@ -230,6 +230,13 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_directory_named_tilde_is_matched_not_read_as_home() {
+        let pkl = "[\"docs\"] {\n  glob = List(\"**/CLAUDE.md\")\n}\n";
+        assert_eq!(gates_for("./~/CLAUDE.md", pkl), vec!["docs"]);
+        assert!(gates_for("~/CLAUDE.md", pkl).is_empty());
+    }
+
+    #[test]
     fn a_relative_name_with_a_tilde_is_still_matched() {
         assert_eq!(gates_for("~draft/lib.rs", PKL), vec!["fmt"]);
     }

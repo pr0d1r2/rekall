@@ -104,7 +104,16 @@ fn repo_relative(dir: &Path, base: &Path, src: &str) -> String {
     let path = lexical(&base.join(src));
     path.strip_prefix(dir).map_or_else(
         |_| path.to_string_lossy().into_owned(),
-        |inside| inside.to_string_lossy().into_owned(),
+        |inside| {
+            let inside = inside.to_string_lossy();
+            // A repo directory named `~` would read as a home source, so it is
+            // marked `./` to stay a repo path.
+            if inside.starts_with("~/") {
+                format!("./{inside}")
+            } else {
+                inside.into_owned()
+            }
+        },
     )
 }
 
@@ -479,6 +488,15 @@ mod tests {
             repo_relative(dir, base, "../../elsewhere/CLAUDE.md"),
             "/elsewhere/CLAUDE.md"
         );
+    }
+
+    /// A repository directory literally named `~` is not a home source, so
+    /// it is marked `./` where `gates_for` cannot read it as one.
+    #[test]
+    fn a_repo_directory_named_tilde_is_not_a_home_source() {
+        let dir = Path::new("/repo");
+        let base = Path::new("/repo/sub");
+        assert_eq!(repo_relative(dir, base, "../~/CLAUDE.md"), "./~/CLAUDE.md");
     }
 
     /// Outside the repo, a source is absolute, so no repo glob covers it.
