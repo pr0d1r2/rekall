@@ -19,7 +19,7 @@
 [![gate steps 34 commit / 40 push](https://img.shields.io/badge/gate_steps-34_commit_%2F_40_push-6E4AFF)][hk]
 [![coverage floor 99.33%](https://img.shields.io/badge/coverage_floor-%E2%89%A599.33%25-brightgreen)](.coverage)
 [![invariants 74](https://img.shields.io/badge/invariants-74-6E4AFF)](SPEC.md)
-[![bugs logged 35](https://img.shields.io/badge/bugs_logged-35-6E4AFF)](SPEC.md)
+[![bugs logged 36](https://img.shields.io/badge/bugs_logged-36-6E4AFF)](SPEC.md)
 [![federated nodes 23](https://img.shields.io/badge/federated_nodes-23-6E4AFF)](docs/FEDERATION.md)
 
 [![nix flake](https://img.shields.io/badge/nix-flake-5277C3?logo=nixos&logoColor=white)][flake]
@@ -496,7 +496,7 @@ its own directory. [`FEDERATION.md`](docs/FEDERATION.md) explains the shape,
 and why the root is a route rather than a reading.
 
 The design is settled and written down. [`SPEC.md`](SPEC.md) is the source of
-truth — 74 invariants, each carrying the reasoning it stands on; 35 recorded
+truth — 74 invariants, each carrying the reasoning it stands on; 36 recorded
 bugs, each naming the invariant that now catches it; and a task list that says
 what is decided and what is still open.
 
