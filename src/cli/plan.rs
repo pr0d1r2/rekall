@@ -462,6 +462,22 @@ mod tests {
         assert!(text.contains("sub/CLAUDE.md is gated by"), "{text}");
     }
 
+    /// The walk stops at the repository boundary: an `hk.pkl` above the
+    /// `.git` belongs to some other project, and its globs say nothing here.
+    #[test]
+    fn a_host_gate_above_the_repository_is_not_named() {
+        let sub = host_gate_project("host-gate-beyond");
+        let _ = std::fs::create_dir_all(sub.join(".git"));
+        let _ = std::fs::write(
+            sub.join("rekall.toml"),
+            "[sources]\nroots = [\".\"]\n",
+        );
+        let id = first_scan_id(&sub);
+        let text = plan_in(&sub, &[&id]).map(|o| o.text).unwrap_or_default();
+        assert!(text.contains("delete"), "{text}");
+        assert!(!text.contains("is gated by"), "{text}");
+    }
+
     /// `repo_relative` is the adapter every source passes through before
     /// `gates_for`, so each branch is pinned here.
     #[test]
