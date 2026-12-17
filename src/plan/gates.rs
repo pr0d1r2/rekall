@@ -134,19 +134,25 @@ fn globs_of(line: &str) -> Option<Vec<String>> {
 
 /// The quoted strings at the head of a list, read in order and stopping at
 /// the first token that is not one, so a trailing comment is never read.
+/// A custom-delimited string (`#"..."#`) is read as the plain one it is.
 fn quoted_strings(mut list: &str) -> Option<Vec<String>> {
     let mut found = Vec::new();
     list = list.trim_start();
-    while let Some(quoted) = list.strip_prefix('"') {
-        let (glob, after) = quoted.split_once('"')?;
+    loop {
+        let hashes = list.bytes().take_while(|&b| b == b'#').count();
+        let Some(quoted) = list.get(hashes..)?.strip_prefix('"') else {
+            break;
+        };
+        let (glob, after) = quoted.split_once(&closing(hashes))?;
         found.push(glob.to_string());
-        list = after
-            .trim_start()
-            .strip_prefix(',')
-            .unwrap_or(after)
-            .trim_start();
+        list = after.trim_start().strip_prefix(',').unwrap_or(after).trim();
     }
     Some(found)
+}
+
+/// The text that ends a string opened by `hashes` hashes: `"`, or `"#` for `#"`.
+fn closing(hashes: usize) -> String {
+    format!("\"{}", "#".repeat(hashes))
 }
 
 /// Whether `step`'s globs match `path` once it is taken relative to `step.dir`.
@@ -233,6 +239,14 @@ mod tests {
         let pkl = "[\"docs\"] {\n  glob = List(\"README.md\") // not \"CLAUDE.md\"\n}\n";
         assert!(gates_for("CLAUDE.md", pkl).is_empty());
         assert_eq!(gates_for("README.md", pkl), vec!["docs"]);
+    }
+
+    #[test]
+    fn a_custom_delimited_glob_is_read_and_the_list_still_stops() {
+        let pkl = "[\"docs\"] {\n  glob = List(#\"README.md\"#, \"CLAUDE.md\") // \"x\"\n}\n";
+        assert_eq!(gates_for("README.md", pkl), vec!["docs"]);
+        assert_eq!(gates_for("CLAUDE.md", pkl), vec!["docs"]);
+        assert!(gates_for("x", pkl).is_empty());
     }
 
     #[test]
