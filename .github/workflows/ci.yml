@@ -72,7 +72,11 @@ jobs:
     # cache steps, and a job timeout cancels a job whose checks passed no
     # matter what `continue-on-error` says (itok#52). This one is only the
     # net above the gate plus the bounded cache steps.
-    timeout-minutes: 35
+    #
+    # `macos-15-intel` is the slow one: the gate compiles this crate, and on
+    # that runner the step outran 25 minutes (PR #90, after a pin refresh
+    # invalidated the cargo cache), so it gets a wider bound than the rest.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 60 || 35 }}
     steps:
       # Pinned to commit SHAs, not tags. A tag is mutable: whoever controls
       # the action can move `v4` to different code, and every workflow that
@@ -156,7 +160,7 @@ jobs:
       # costs minutes, so whoever -- or whatever -- fixes this should get
       # every problem in one pass.
       - run: nix develop --command hk check --all --check --no-fail-fast
-        timeout-minutes: 25
+        timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 50 || 25 }}
 
       # Saved only after a passing gate, only on a key miss, and bounded: a
       # slow upload is skipped and the job stays green.

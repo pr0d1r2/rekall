@@ -152,3 +152,4 @@ B25|2026-09-06|§I named THREE flags no code accepts: `plan --to`, `apply --to`,
 B28|2026-10-03|the Nix package source fileset omitted the declared `dev` workspace member ∴ Cargo could not read `dev/Cargo.toml` in the sandbox on every supported CI system|`flake.nix:V22`
 B29|2026-11-12|`apply--T50` REFUSED on `readme-counts` 38/6 vs 39/5; fix-up added 0 commits; loop braked 12h. Main GREEN, the TRIP cannot gate: `hk` ⊥ on PATH ∴ hook SKIPS & `fix = true` ⊥ runs; dev-shell cargo fails ∵ the node's `~/.cargo/config.toml` `rustc-wrapper` (sccache) is ⊥ in the sandbox store (`CARGO_BUILD_RUSTC_WRAPPER=` clears it). RECURRED 11-14 ∴ the README ⊥ states the split: a landed task ⊥ touches README prose|`.:V26`
 B30|2026-12-09|`cargo deny` failed: serde 1.0.229 YANKED upstream; `cargo update` to 1.0.230|Cargo.lock: serde 1.0.229 -> 1.0.230 (de7c553)
+B31|2026-12-17|`gate (macos-15-intel)` hit its 25-min step timeout (cold cache)|`ci.yml`: 50-min step bound on that runner
