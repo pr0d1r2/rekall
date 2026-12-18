@@ -312,6 +312,10 @@ fn build(
     }
 }
 
+/// THE PATH TRAP: the path is hashed AS GIVEN, never resolved. The same
+/// file under two spellings (`CLAUDE.md`, `./CLAUDE.md`) gets two ids, so
+/// the caller must pass one stable spelling per file.
+///
 /// The id is scoped by PATH: identical prose in two files is two
 /// statements, because extracting one must not claim to have extracted the
 /// other.
@@ -498,6 +502,16 @@ mod tests {
         assert_ne!(
             here.first().map(|s| s.id.clone()),
             there.first().map(|s| s.id.clone())
+        );
+    }
+
+    #[test]
+    fn the_same_file_under_two_spellings_gets_two_ids() {
+        let a = split("- shared rule\n", "CLAUDE.md");
+        let b = split("- shared rule\n", "./CLAUDE.md");
+        assert_ne!(
+            a.first().map(|s| s.id.clone()),
+            b.first().map(|s| s.id.clone())
         );
     }
 

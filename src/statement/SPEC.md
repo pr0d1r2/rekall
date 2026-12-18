@@ -31,6 +31,10 @@ sib|src/show|-
 sib|src/tokens|-
 sib|src/trigger|-
 
+## §I INTERFACES
+
+- `split(text, path) -> Vec<Statement>`. THE PATH TRAP: the id is scoped by the `path` string AS GIVEN, ⊥ by the file it names. The SAME file via two root spellings (`CLAUDE.md` vs `./CLAUDE.md`, relative vs absolute, a symlinked root) is TWO path strings & ∴ TWO ids for one statement -- the ledger entry of one points at nothing under the other (`src:V13`). This node ⊥ canonicalizes: it is pure & ⊥ touches the filesystem. The CALLER passes ONE stable spelling per file (`scan`'s `stable_name`) & is where the trap is closed.
+
 ## §V INVARIANTS
 
 V62: an INDEX ENTRY is ⊥ a STATEMENT. `- [name](file.md) -- hook` POINTS at prose; it does ⊥ STATE policy ∴ it is ⊥ a candidate, & splicing one DESTROYS the index. MEASURED 2026-09-05: a `MEMORY.md` line scored `M2` on the `always` in its hook, `apply` replaced the whole entry with a pointer, & the memory file it named was ORPHANED -- reachable by nothing -- while the runner took its slug from markdown syntax (`a-factafactmd-...`). ⊥ `apply:B20`, which FAILED loudly: this SUCCEEDS. DETECTED ⊥ assumed: a file is an INDEX where ≥2 lines are entries & ≥1 target EXISTS beside it. The SIBLING is the evidence -- a bullet carrying a link is ordinary prose, & a directory of the files it names is ⊥.
@@ -40,7 +44,7 @@ V64: a STATEMENT CARRIES its SECTION. The LAST heading before it, or `None` wher
 ## §T TASKS
 
 id|status|task|cites
-T49|.|id PORTABILITY: same file via two root spellings = two ids. NAME the trap in §I|§I,`src:V13`
+T49|x|id PORTABILITY: same file via two root spellings = two ids. NAME the trap in §I|§I,`src:V13`
 T78|x|`scan` emits ⊥ statements from a DETECTED index: ≥2 entry lines & ≥1 linked target existing beside the file|V62,`apply:V60`
 T81|x|a `Statement` CARRIES the last heading before it; a fenced `#` is ⊥ one|V64,`classify:V64`
 
