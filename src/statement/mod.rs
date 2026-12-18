@@ -509,6 +509,8 @@ mod tests {
     fn the_same_file_under_two_spellings_gets_two_ids() {
         let a = split("- shared rule\n", "CLAUDE.md");
         let b = split("- shared rule\n", "./CLAUDE.md");
+        assert_eq!(a.len(), 1);
+        assert_eq!(b.len(), 1);
         assert_ne!(
             a.first().map(|s| s.id.clone()),
             b.first().map(|s| s.id.clone())
