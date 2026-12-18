@@ -610,6 +610,20 @@ mod tests {
         );
         assert_eq!(from_inside, from_elsewhere);
     }
+
+    /// `statement:T49` closes HERE: `split` hashes the path as given, so
+    /// every root spelling of one file must reach it as ONE name.
+    #[test]
+    fn every_root_spelling_of_one_file_gets_one_name() {
+        let base = Path::new("/p");
+        let names: Vec<String> = ["CLAUDE.md", "./CLAUDE.md", "/p/CLAUDE.md"]
+            .iter()
+            .map(|raw| {
+                stable_name(&corpus::resolve(raw, None, base), base, None)
+            })
+            .collect();
+        assert_eq!(names, ["CLAUDE.md"; 3]);
+    }
     use std::fs;
 
     /// A throwaway corpus on disk, named after the test that owns it so two
