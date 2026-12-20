@@ -541,11 +541,11 @@
         "pklith": "pklith"
       },
       "locked": {
-        "lastModified": 1797603348,
-        "narHash": "sha256-Rncx/uBdr3IRja71+vWuMbuLK+LqmNU5/dqJWU/FvW4=",
+        "lastModified": 1797755263,
+        "narHash": "sha256-u48LVdAr5hR+rWihKOjjBkFHHia4AbuLSpp4eJpMZ1w=",
         "owner": "pr0d1r2",
         "repo": "sherd",
-        "rev": "c00470d69d147afc10deda2cd71036de9cb83b2d",
+        "rev": "c976b99cc7058137246852215a697578765bec38",
         "type": "github"
       },
       "original": {
