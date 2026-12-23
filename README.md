@@ -23,7 +23,7 @@
 [![federated nodes 23](https://img.shields.io/badge/federated_nodes-23-6E4AFF)](docs/FEDERATION.md)
 
 [![nix flake](https://img.shields.io/badge/nix-flake-5277C3?logo=nixos&logoColor=white)][flake]
-[![nixpkgs 26.05 (2026-12-16 - 5d67bbb)](https://img.shields.io/badge/nixpkgs-26.05_(2026--12--16_--_5d67bbb)-5277C3?logo=nixos&logoColor=white)](https://github.com/pr0d1r2/rekall/blob/main/flake.lock)
+[![nixpkgs 26.05 (2026-12-21 - d2459b1)](https://img.shields.io/badge/nixpkgs-26.05_(2026--12--21_--_d2459b1)-5277C3?logo=nixos&logoColor=white)](https://github.com/pr0d1r2/rekall/blob/main/flake.lock)
 [![intel linux](https://img.shields.io/badge/linux-5277C3?logo=intel&logoColor=white)][flake]
 [![amd linux](https://img.shields.io/badge/linux-5277C3?logo=amd&logoColor=white)][flake]
 [![arm linux](https://img.shields.io/badge/linux-5277C3?logo=arm&logoColor=white)][flake]
